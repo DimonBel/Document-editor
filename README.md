@@ -265,7 +265,6 @@ on `OutboxMessage.Id`.
 | `JWT_ISSUER`                   | gateway         | `ed-gateway`                           |
 | `JWT_AUDIENCE`                 | gateway         | `ed-services`                          |
 | `INTERNAL_SERVICE_TOKEN_SECRET`| gateway         | `changeme` (override in production)     |
-| `OTEL_EXPORTER_OTLP_ENDPOINT`  | everything      | unset (logs go to stdout only)         |
 | `RUST_LOG`                     | Rust services   | `info,<crate>=debug,tower_http=info`   |
 
 A full template lives at `infra/.env.example`.

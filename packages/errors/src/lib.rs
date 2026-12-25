@@ -5,13 +5,20 @@ use thiserror::Error;
 #[derive(Debug, Clone, Error, Serialize, Deserialize)]
 #[serde(tag = "type", content = "details")]
 pub enum AppError {
-    #[error(transparent)] Domain(ed_domain::DomainError),
-    #[error("infra: {0}")] Infra(String),
-    #[error("broker: {0}")] Broker(String),
-    #[error("auth: {0}")] Auth(String),
-    #[error("validation: {0}")] Validation(String),
-    #[error("not found")] NotFound,
-    #[error("internal: {0}")] Internal(String),
+    #[error(transparent)]
+    Domain(ed_domain::DomainError),
+    #[error("infra: {0}")]
+    Infra(String),
+    #[error("broker: {0}")]
+    Broker(String),
+    #[error("auth: {0}")]
+    Auth(String),
+    #[error("validation: {0}")]
+    Validation(String),
+    #[error("not found")]
+    NotFound,
+    #[error("internal: {0}")]
+    Internal(String),
 }
 impl AppError {
     pub fn http_status(&self) -> u16 {
@@ -31,10 +38,16 @@ impl AppError {
             AppError::Internal(_) => 500,
         }
     }
-    pub fn to_problem(&self, instance: Option<String>) -> ProblemDetails { ProblemDetails::from_app(self, instance) }
+    pub fn to_problem(&self, instance: Option<String>) -> ProblemDetails {
+        ProblemDetails::from_app(self, instance)
+    }
 }
 pub type AppResult<T> = std::result::Result<T, AppError>;
-impl From<ed_domain::DomainError> for AppError { fn from(v: ed_domain::DomainError) -> Self { AppError::Domain(v) } }
+impl From<ed_domain::DomainError> for AppError {
+    fn from(v: ed_domain::DomainError) -> Self {
+        AppError::Domain(v)
+    }
+}
 impl From<serde_json::Error> for AppError {
     fn from(e: serde_json::Error) -> Self {
         tracing::error!(error = ?e, "json error");
@@ -54,7 +67,6 @@ pub fn log_and_into<T: std::fmt::Display>(label: &str, err: T) -> AppError {
 #[cfg(feature = "axum")]
 impl axum::response::IntoResponse for AppError {
     fn into_response(self) -> axum::response::Response {
-        use axum::response::IntoResponse;
         let status = http::StatusCode::from_u16(self.http_status())
             .unwrap_or(http::StatusCode::INTERNAL_SERVER_ERROR);
         (status, axum::Json(self.to_problem(None))).into_response()

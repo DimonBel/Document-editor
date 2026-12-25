@@ -58,7 +58,8 @@ pub async fn run() -> anyhow::Result<()> {
 
     let pool = sqlx::PgPool::connect(&cfg.database_url).await?;
     sqlx::migrate!("../../packages/persistence-postgres/src/migrations")
-        .run(&pool).await
+        .run(&pool)
+        .await
         .map_err(|e| anyhow::anyhow!("migration failed: {e}"))?;
 
     let outbox: Arc<dyn OutboxStore> = Arc::new(EfOutboxStore { pool });
@@ -69,7 +70,8 @@ pub async fn run() -> anyhow::Result<()> {
     let event_bus = ed_messaging_rabbitmq::RabbitEventBus::connect(
         &cfg.rabbit_url,
         ed_messaging_rabbitmq::Topology::default(),
-    ).await?;
+    )
+    .await?;
     let event_bus = Arc::new(event_bus) as Arc<dyn IEventBus>;
     let relay = Arc::new(OutboxRelayService {
         store: Arc::clone(&outbox),
@@ -83,23 +85,27 @@ pub async fn run() -> anyhow::Result<()> {
         relay_id: format!("latex-service@{}", uuid::Uuid::new_v4()),
     });
     let relay_clone = Arc::clone(&relay);
-    tokio::spawn(async move { relay_clone.run().await; });
+    tokio::spawn(async move {
+        relay_clone.run().await;
+    });
 
     let max_conc = std::env::var("LATEX_MAX_CONCURRENCY")
-        .ok().and_then(|s| s.parse().ok()).unwrap_or(1);
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1);
     let app = AppState {
         cache,
         outbox: Arc::clone(&outbox),
         event_bus: Arc::clone(&event_bus),
         relay,
         permit: Arc::new(Semaphore::new(max_conc)),
-        max_bytes: 1_048_576,            // 1 MiB
+        max_bytes: 1_048_576, // 1 MiB
         timeout_secs: 30,
     };
 
     // Issue #217: enforce internal-JWT auth on every non-healthz route.
-    let internal_secret = std::env::var("INTERNAL_SERVICE_TOKEN_SECRET")
-        .unwrap_or_else(|_| "dev-only-secret".into());
+    let internal_secret =
+        std::env::var("INTERNAL_SERVICE_TOKEN_SECRET").unwrap_or_else(|_| "dev-only-secret".into());
     let verifier = Arc::new(ed_auth::JwtVerifier::new_from_secret(
         internal_secret.as_bytes(),
         "ed-gateway",
@@ -114,7 +120,10 @@ pub async fn run() -> anyhow::Result<()> {
         // Issue #217+#221: require internal JWT auth. Previously
         // /api/latex/* was open to the public; a JWT minted by the
         // gateway is now mandatory.
-        .layer(axum::middleware::from_fn_with_state(verifier.clone(), crate::auth::require_internal_auth))
+        .layer(axum::middleware::from_fn_with_state(
+            verifier.clone(),
+            crate::auth::require_internal_auth,
+        ))
         .layer(TraceLayer::new_for_http());
 
     let addr: SocketAddr = format!("{}:{}", cfg.host, cfg.port).parse()?;
@@ -131,26 +140,37 @@ pub async fn compile(
     use ed_errors::AppError;
     if body.source.len() > state.max_bytes {
         return Err(AppError::Validation(format!(
-            "source exceeds {} bytes", state.max_bytes
+            "source exceeds {} bytes",
+            state.max_bytes
         )));
     }
 
     // Bounded concurrency: never more than `LATEX_MAX_CONCURRENCY`
     // concurrent `pdflatex` children. Acquired before computing so
     // the timeout below can fail fast.
-    let _permit = state.permit.clone().acquire_owned().await
+    let _permit = state
+        .permit
+        .clone()
+        .acquire_owned()
+        .await
         .map_err(|_| AppError::Internal("latex concurrency: semaphore closed".into()))?;
 
     let started = std::time::Instant::now();
     let work_dir = tempfile::tempdir()
         .map_err(|e| AppError::Internal(format!("pdflatex temporary directory: {e}")))?;
-    tokio::fs::write(work_dir.path().join("document.tex"), body.source).await
+    tokio::fs::write(work_dir.path().join("document.tex"), body.source)
+        .await
         .map_err(|e| AppError::Internal(format!("pdflatex source write: {e}")))?;
 
     let mut command = Command::new("pdflatex");
     command
         .current_dir(work_dir.path())
-        .args(["-no-shell-escape", "-interaction=nonstopmode", "-halt-on-error", "document.tex"])
+        .args([
+            "-no-shell-escape",
+            "-interaction=nonstopmode",
+            "-halt-on-error",
+            "document.tex",
+        ])
         .env("openin_any", "p")
         .env("openout_any", "p")
         .stdin(Stdio::null())
@@ -159,25 +179,40 @@ pub async fn compile(
         .kill_on_drop(true);
 
     let timeout = Duration::from_secs(state.timeout_secs);
-    let status = tokio::time::timeout(timeout, command.status()).await
-        .map_err(|_| AppError::Internal(format!("pdflatex exceeded timeout of {}s", state.timeout_secs)))?
+    let status = tokio::time::timeout(timeout, command.status())
+        .await
+        .map_err(|_| {
+            AppError::Internal(format!(
+                "pdflatex exceeded timeout of {}s",
+                state.timeout_secs
+            ))
+        })?
         .map_err(|e| AppError::Internal(format!("pdflatex execution: {e}")))?;
     if !status.success() {
-        return Err(AppError::Validation("pdflatex could not compile the source".into()));
+        return Err(AppError::Validation(
+            "pdflatex could not compile the source".into(),
+        ));
     }
 
     let pdf_path = work_dir.path().join("document.pdf");
-    let pdf_size = tokio::fs::metadata(&pdf_path).await
+    let pdf_size = tokio::fs::metadata(&pdf_path)
+        .await
         .map_err(|e| AppError::Internal(format!("pdflatex PDF output: {e}")))?
         .len();
-    let wants_pdf = headers.get(header::ACCEPT)
+    let wants_pdf = headers
+        .get(header::ACCEPT)
         .and_then(|accept| accept.to_str().ok())
-        .is_some_and(|accept| accept.split(',').any(|media| media.trim() == "application/pdf"));
+        .is_some_and(|accept| {
+            accept
+                .split(',')
+                .any(|media| media.trim() == "application/pdf")
+        });
     if wants_pdf {
         if pdf_size > 16 * 1024 * 1024 {
             return Err(AppError::Validation("generated PDF exceeds 16 MiB".into()));
         }
-        let pdf = tokio::fs::read(&pdf_path).await
+        let pdf = tokio::fs::read(&pdf_path)
+            .await
             .map_err(|e| AppError::Internal(format!("pdflatex PDF read: {e}")))?;
         return Ok(([(header::CONTENT_TYPE, "application/pdf")], pdf).into_response());
     }
@@ -185,7 +220,8 @@ pub async fn compile(
         status: "ok",
         pdf_bytes: pdf_size as usize,
         seconds: started.elapsed().as_secs_f64(),
-    }).into_response())
+    })
+    .into_response())
 }
 
 pub async fn to_docx(
@@ -194,31 +230,103 @@ pub async fn to_docx(
 ) -> Result<Response, ed_errors::AppError> {
     use ed_errors::AppError;
     if body.source.len() > state.max_bytes {
-        return Err(AppError::Validation(format!("source exceeds {} bytes", state.max_bytes)));
+        return Err(AppError::Validation(format!(
+            "source exceeds {} bytes",
+            state.max_bytes
+        )));
     }
-    let _permit = state.permit.clone().acquire_owned().await
+    let _permit = state
+        .permit
+        .clone()
+        .acquire_owned()
+        .await
         .map_err(|_| AppError::Internal("latex concurrency: semaphore closed".into()))?;
     let work_dir = tempfile::tempdir()
         .map_err(|e| AppError::Internal(format!("DOCX temporary directory: {e}")))?;
-    tokio::fs::write(work_dir.path().join("document.tex"), body.source).await
+    tokio::fs::write(work_dir.path().join("document.tex"), body.source)
+        .await
         .map_err(|e| AppError::Internal(format!("DOCX source write: {e}")))?;
-    let mut command = Command::new("pandoc");
-    command.current_dir(work_dir.path())
-        .args(["--sandbox", "--from=latex", "--to=docx", "--output=document.docx", "document.tex"])
-        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
-    let status = tokio::time::timeout(Duration::from_secs(state.timeout_secs), command.status()).await
-        .map_err(|_| AppError::Internal("DOCX conversion timed out".into()))?
-        .map_err(|e| AppError::Internal(format!("DOCX conversion: {e}")))?;
-    if !status.success() {
-        return Err(AppError::Validation("could not convert LaTeX to DOCX".into()));
-    }
+    tokio::fs::write(work_dir.path().join("strip.lua"), DOCX_FILTER)
+        .await
+        .map_err(|e| AppError::Internal(format!("DOCX filter write: {e}")))?;
+    // Step 1 parses the untrusted LaTeX inside pandoc's sandbox, so it cannot
+    // read other files.
+    run_pandoc(
+        work_dir.path(),
+        &[
+            "--sandbox",
+            "--from=latex",
+            "--to=json",
+            "--output=document.json",
+            "document.tex",
+        ],
+        state.timeout_secs,
+    )
+    .await?;
+    // Step 2 writes the DOCX from the parsed tree. The sandbox is off here
+    // because the writer needs pandoc's data files; the filter removes every
+    // element that could make it open a file named by the source.
+    run_pandoc(
+        work_dir.path(),
+        &[
+            "--from=json",
+            "--to=docx",
+            "--lua-filter=strip.lua",
+            "--output=document.docx",
+            "document.json",
+        ],
+        state.timeout_secs,
+    )
+    .await?;
     let path = work_dir.path().join("document.docx");
-    let size = tokio::fs::metadata(&path).await
-        .map_err(|e| AppError::Internal(format!("DOCX output: {e}")))?.len();
+    let size = tokio::fs::metadata(&path)
+        .await
+        .map_err(|e| AppError::Internal(format!("DOCX output: {e}")))?
+        .len();
     if size > 16 * 1024 * 1024 {
         return Err(AppError::Validation("generated DOCX exceeds 16 MiB".into()));
     }
-    let data = tokio::fs::read(path).await
+    let data = tokio::fs::read(path)
+        .await
         .map_err(|e| AppError::Internal(format!("DOCX read: {e}")))?;
-    Ok(([(header::CONTENT_TYPE, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")], data).into_response())
+    Ok((
+        [(
+            header::CONTENT_TYPE,
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )],
+        data,
+    )
+        .into_response())
+}
+
+/// Images are replaced by their caption and raw markup is dropped, so the
+/// DOCX writer never reads a path or injects markup that came from the source.
+const DOCX_FILTER: &str = "function Image(el) return el.caption end\n\
+function RawInline() return {} end\n\
+function RawBlock() return {} end\n";
+
+async fn run_pandoc(
+    dir: &std::path::Path,
+    args: &[&str],
+    timeout_secs: u64,
+) -> Result<(), ed_errors::AppError> {
+    use ed_errors::AppError;
+    let mut command = Command::new("pandoc");
+    command
+        .current_dir(dir)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let status = tokio::time::timeout(Duration::from_secs(timeout_secs), command.status())
+        .await
+        .map_err(|_| AppError::Internal("DOCX conversion timed out".into()))?
+        .map_err(|e| AppError::Internal(format!("DOCX conversion: {e}")))?;
+    if !status.success() {
+        return Err(AppError::Validation(
+            "could not convert LaTeX to DOCX".into(),
+        ));
+    }
+    Ok(())
 }

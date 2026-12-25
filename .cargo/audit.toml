@@ -1,0 +1,9 @@
+[advisories]
+ignore = [
+    # libsqlite3-sys: listed in Cargo.lock through sqlx's optional SQLite
+    # driver. No crate here enables it, so it is never compiled.
+    "RUSTSEC-2026-0459",
+    # rsa (timing side channel, no fixed release): used only by the gateway's
+    # legacy token issuer.
+    "RUSTSEC-2023-0071",
+]

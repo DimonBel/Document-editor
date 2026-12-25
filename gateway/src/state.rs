@@ -53,7 +53,9 @@ impl AppState {
         let users = Arc::new(InMemoryUserStore::new());
         if let (Some(username), Some(hash_or_plain)) = (
             std::env::var("SEED_USERNAME").ok(),
-            std::env::var("SEED_PASSWORD_HASH").ok().or_else(|| std::env::var("SEED_PASSWORD").ok()),
+            std::env::var("SEED_PASSWORD_HASH")
+                .ok()
+                .or_else(|| std::env::var("SEED_PASSWORD").ok()),
         ) {
             // Derive a stable user-id from the seed username (no v5
             // available in uuid 1.x); use a v4 UUID derived from a
@@ -71,16 +73,19 @@ impl AppState {
                 bytes[8] = (bytes[8] & 0x3f) | 0x80;
                 uuid::Uuid::from_bytes(bytes).to_string()
             };
-            let password_hash = std::env::var("SEED_PASSWORD_HASH").ok()
-                .unwrap_or_else(|| crate::security::users::hash_password(&hash_or_plain).unwrap_or_default());
+            let password_hash = std::env::var("SEED_PASSWORD_HASH").ok().unwrap_or_else(|| {
+                crate::security::users::hash_password(&hash_or_plain).unwrap_or_default()
+            });
             users.insert(User {
                 id,
                 username: username.clone(),
                 email: None,
                 roles: vec!["user".into()],
                 scopes: vec![
-                    "rooms:read".into(), "rooms:write".into(),
-                    "documents:read".into(), "documents:write".into(),
+                    "rooms:read".into(),
+                    "rooms:write".into(),
+                    "documents:read".into(),
+                    "documents:write".into(),
                 ],
                 password_hash,
             });

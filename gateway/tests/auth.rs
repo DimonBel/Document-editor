@@ -6,12 +6,17 @@ use gateway::error::{AppError, ProblemDetails};
 use gateway::security::jwt::{issue_user_token, verify_internal_token, KeyManager};
 
 // ─── Config ────────────────────────────────────────────────────────────────
+const TEST_SECRET: &str = "unit-test-secret-that-is-long-enough-0123";
+
+fn config_with_secret() -> anyhow::Result<Config> {
+    Config::from_lookup(|key| {
+        (key == "INTERNAL_SERVICE_TOKEN_SECRET").then(|| TEST_SECRET.to_string())
+    })
+}
+
 #[test]
-fn config_defaults_when_env_unset() {
-    // No env vars -- we don't want to fail; this verifies the fallback chain.
-    let cfg = Config::from_env();
-    assert!(cfg.is_ok());
-    let cfg = cfg.unwrap();
+fn config_uses_defaults_when_only_the_secret_is_set() {
+    let cfg = config_with_secret().expect("config");
     assert!(!cfg.jwt_issuer.is_empty());
     assert!(!cfg.jwt_audience.is_empty());
     assert!(cfg.services.contains_key("room-service"));
@@ -21,10 +26,14 @@ fn config_defaults_when_env_unset() {
 }
 
 #[test]
+fn config_without_secret_is_rejected() {
+    assert!(Config::from_lookup(|_| None).is_err());
+}
+
+#[test]
 fn config_bind_addr_includes_host_and_port() {
-    let cfg = Config::from_env().unwrap();
-    let addr = cfg.bind_addr();
-    assert!(addr.contains(':'));
+    let cfg = config_with_secret().expect("config");
+    assert!(cfg.bind_addr().contains(':'));
 }
 
 // ─── KeyManager + JWT round-trip ───────────────────────────────────────────
@@ -49,8 +58,16 @@ fn keymanager_generates_unique_keys() {
 #[test]
 fn user_token_round_trip() {
     let km = KeyManager::new().unwrap();
-    let token = issue_user_token(&km, "ed-gateway", "ed-services", "user-123",
-        vec!["user".into()], vec!["rooms:read".into()], 60).unwrap();
+    let token = issue_user_token(
+        &km,
+        "ed-gateway",
+        "ed-services",
+        "user-123",
+        vec!["user".into()],
+        vec!["rooms:read".into()],
+        60,
+    )
+    .unwrap();
     let claims = km.verify(&token, "ed-gateway", "ed-services").unwrap();
     assert_eq!(claims.sub, "user-123");
     assert_eq!(claims.iss, "ed-gateway");
@@ -62,8 +79,8 @@ fn user_token_round_trip() {
 #[test]
 fn token_rejected_with_wrong_audience() {
     let km = KeyManager::new().unwrap();
-    let token = issue_user_token(&km, "ed-gateway", "ed-services", "u",
-        vec![], vec![], 60).unwrap();
+    let token =
+        issue_user_token(&km, "ed-gateway", "ed-services", "u", vec![], vec![], 60).unwrap();
     let res = km.verify(&token, "ed-gateway", "wrong-audience");
     assert!(res.is_err());
     let err = res.unwrap_err();
@@ -73,8 +90,8 @@ fn token_rejected_with_wrong_audience() {
 #[test]
 fn token_rejected_with_wrong_issuer() {
     let km = KeyManager::new().unwrap();
-    let token = issue_user_token(&km, "ed-gateway", "ed-services", "u",
-        vec![], vec![], 60).unwrap();
+    let token =
+        issue_user_token(&km, "ed-gateway", "ed-services", "u", vec![], vec![], 60).unwrap();
     let res = km.verify(&token, "wrong-issuer", "ed-services");
     assert!(res.is_err());
 }
@@ -82,11 +99,15 @@ fn token_rejected_with_wrong_issuer() {
 #[test]
 fn token_rejected_when_tampered() {
     let km = KeyManager::new().unwrap();
-    let token = issue_user_token(&km, "ed-gateway", "ed-services", "u",
-        vec![], vec![], 60).unwrap();
+    let token =
+        issue_user_token(&km, "ed-gateway", "ed-services", "u", vec![], vec![], 60).unwrap();
     let mut parts: Vec<&str> = token.split('.').collect();
     let last = parts[2].to_string();
-    let replaced = if last.ends_with('A') { format!("{}B", &last[..last.len()-1]) } else { format!("{}A", &last[..last.len()-1]) };
+    let replaced = if last.ends_with('A') {
+        format!("{}B", &last[..last.len() - 1])
+    } else {
+        format!("{}A", &last[..last.len() - 1])
+    };
     parts[2] = &replaced;
     let bad = parts.join(".");
     let res = km.verify(&bad, "ed-gateway", "ed-services");
@@ -96,8 +117,8 @@ fn token_rejected_when_tampered() {
 #[test]
 fn expired_token_rejected() {
     let km = KeyManager::new().unwrap();
-    let token = issue_user_token(&km, "ed-gateway", "ed-services", "u",
-        vec![], vec![], -10).unwrap();
+    let token =
+        issue_user_token(&km, "ed-gateway", "ed-services", "u", vec![], vec![], -10).unwrap();
     let res = km.verify(&token, "ed-gateway", "ed-services");
     assert!(res.is_err());
 }
@@ -106,7 +127,9 @@ fn expired_token_rejected() {
 #[test]
 fn internal_token_round_trip() {
     let secret = "unit-test-internal-secret";
-    let token = gateway::security::jwt::issue_internal_token(secret, "ed-gateway", "room-service", 60).unwrap();
+    let token =
+        gateway::security::jwt::issue_internal_token(secret, "ed-gateway", "room-service", 60)
+            .unwrap();
     let claims = verify_internal_token(secret, "ed-gateway", &token).unwrap();
     assert_eq!(claims.sub, "service:room-service");
     assert!(claims.roles.contains(&"service".to_string()));
@@ -123,20 +146,52 @@ fn internal_token_rejected_with_wrong_secret() {
 // ─── AppError -> ProblemDetails ───────────────────────────────────────────
 #[test]
 fn app_error_status_mapping() {
-    assert_eq!(AppError::NotFound { what: "x".into() }.status(), StatusCode::NOT_FOUND);
-    assert_eq!(AppError::BadRequest("x".into()).status(), StatusCode::BAD_REQUEST);
-    assert_eq!(AppError::Unauthorized("x".into()).status(), StatusCode::UNAUTHORIZED);
-    assert_eq!(AppError::Forbidden("x".into()).status(), StatusCode::FORBIDDEN);
-    assert_eq!(AppError::Validation("x".into()).status(), StatusCode::UNPROCESSABLE_ENTITY);
-    assert_eq!(AppError::Conflict("x".into()).status(), StatusCode::CONFLICT);
-    assert_eq!(AppError::Upstream("x".into()).status(), StatusCode::BAD_GATEWAY);
-    assert_eq!(AppError::Internal("x".into()).status(), StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(AppError::RateLimited { retry_after_secs: 60 }.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(
+        AppError::NotFound { what: "x".into() }.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        AppError::BadRequest("x".into()).status(),
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        AppError::Unauthorized("x".into()).status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        AppError::Forbidden("x".into()).status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        AppError::Validation("x".into()).status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        AppError::Conflict("x".into()).status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        AppError::Upstream("x".into()).status(),
+        StatusCode::BAD_GATEWAY
+    );
+    assert_eq!(
+        AppError::Internal("x".into()).status(),
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    assert_eq!(
+        AppError::RateLimited {
+            retry_after_secs: 60
+        }
+        .status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
 }
 
 #[test]
 fn app_error_problem_carries_instance() {
-    let e = AppError::NotFound { what: "room".into() };
+    let e = AppError::NotFound {
+        what: "room".into(),
+    };
     let p = e.to_problem(Some("/rooms/123".into()));
     assert_eq!(p.status, 404);
     assert_eq!(p.title, "Not found");

@@ -4,7 +4,7 @@
 //! `/api/v1/doc-service/ws/doc/{id}` relays ops to peers and persists
 //! them to the Postgres outbox. Background relay publishes to RabbitMQ.
 
-use axum::{routing::get, Router};
+use axum::{extract::State, http::StatusCode, routing::get, Router};
 use ed_cache::Cache;
 use ed_messaging_rabbitmq::{IEventBus, OutboxRelayService};
 use sqlx::PgPool;
@@ -13,7 +13,9 @@ use std::sync::Arc;
 use tower_http::trace::TraceLayer;
 
 use crate::config::Config;
-use crate::handlers::{create_document, delete_document, get_document, list_documents, update_document};
+use crate::handlers::{
+    create_document, delete_document, get_document, list_documents, update_document,
+};
 use crate::ws::ws_handler;
 use crate::ws::DocHub;
 use ed_persistence_postgres::{EfOutboxStore, OutboxStore};
@@ -36,7 +38,8 @@ pub async fn run() -> anyhow::Result<()> {
     // Issue #225: don't swallow migration failures -- the previous
     // `.await.ok()` would let the service start on a stale schema.
     sqlx::migrate!("../../packages/persistence-postgres/src/migrations")
-        .run(&pool).await
+        .run(&pool)
+        .await
         .map_err(|e| anyhow::anyhow!("migration failed: {e}"))?;
 
     let outbox: Arc<dyn OutboxStore> = Arc::new(EfOutboxStore { pool: pool.clone() });
@@ -62,13 +65,22 @@ pub async fn run() -> anyhow::Result<()> {
         relay_id: format!("doc-service@{}", uuid::Uuid::new_v4()),
     });
     let relay_clone = Arc::clone(&relay);
-    tokio::spawn(async move { relay_clone.run().await; });
+    tokio::spawn(async move {
+        relay_clone.run().await;
+    });
 
-    let app = AppState { pool: pool.clone(), cache, outbox: Arc::clone(&outbox), event_bus: Arc::clone(&event_bus), relay: Arc::clone(&relay), hub: DocHub::default() };
+    let app = AppState {
+        pool: pool.clone(),
+        cache,
+        outbox: Arc::clone(&outbox),
+        event_bus: Arc::clone(&event_bus),
+        relay: Arc::clone(&relay),
+        hub: DocHub::default(),
+    };
 
     // Issue #217: enforce internal-JWT auth on every non-healthz route.
-    let internal_secret = std::env::var("INTERNAL_SERVICE_TOKEN_SECRET")
-        .unwrap_or_else(|_| "dev-only-secret".into());
+    let internal_secret =
+        std::env::var("INTERNAL_SERVICE_TOKEN_SECRET").unwrap_or_else(|_| "dev-only-secret".into());
     let verifier = Arc::new(ed_auth::JwtVerifier::new_from_secret(
         internal_secret.as_bytes(),
         "ed-gateway",
@@ -76,20 +88,39 @@ pub async fn run() -> anyhow::Result<()> {
     ));
 
     let router = Router::new()
-        .route("/healthz", get(|| async { "ok" }))
+        .route("/healthz", get(healthz))
         .route("/api/documents", get(list_documents).post(create_document))
         // Issue #222: register the previously-orphaned update handler on PUT.
-        .route("/api/documents/:id",
-               get(get_document)
-                   .put(update_document)
-                   .delete(delete_document))
+        .route(
+            "/api/documents/:id",
+            get(get_document)
+                .put(update_document)
+                .delete(delete_document),
+        )
         .route("/api/v1/doc-service/ws/doc/:id", get(ws_handler))
         .with_state(app.clone())
-        .layer(axum::middleware::from_fn_with_state(verifier.clone(), crate::auth::require_internal_auth))
+        .layer(axum::middleware::from_fn_with_state(
+            verifier.clone(),
+            crate::auth::require_internal_auth,
+        ))
         .layer(TraceLayer::new_for_http());
 
     let addr: SocketAddr = format!("{}:{}", cfg.host, cfg.port).parse()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!(addr = %addr, "doc-service listening");
     Ok(axum::serve(listener, router).await?)
+}
+
+/// Readiness: every dependency the service needs must answer.
+async fn healthz(State(app): State<AppState>) -> (StatusCode, &'static str) {
+    if sqlx::query("SELECT 1").execute(&app.pool).await.is_err() {
+        return (StatusCode::SERVICE_UNAVAILABLE, "postgres unavailable");
+    }
+    if app.cache.ping().await.is_err() {
+        return (StatusCode::SERVICE_UNAVAILABLE, "redis unavailable");
+    }
+    if !app.event_bus.is_healthy().await {
+        return (StatusCode::SERVICE_UNAVAILABLE, "rabbitmq unavailable");
+    }
+    (StatusCode::OK, "ok")
 }

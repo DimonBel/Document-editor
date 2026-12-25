@@ -1,7 +1,9 @@
 //! `gateway` -- binary entrypoint.
 
 use ed_observability::init_tracing;
-use gateway::{app::build_router, config::Config, realtime::start_rabbit_consumer, state::AppState};
+use gateway::{
+    app::build_router, config::Config, realtime::start_rabbit_consumer, state::AppState,
+};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {

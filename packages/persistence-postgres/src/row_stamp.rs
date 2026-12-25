@@ -1,6 +1,6 @@
+use crate::platform_db::PlatformDb;
 use sqlx::postgres::PgPoolOptions;
 use std::time::Duration;
-use crate::platform_db::PlatformDb;
 
 pub struct RowStampInterceptor;
 

@@ -6,10 +6,7 @@
 //!     ops to peers and persists them to the Postgres outbox.
 //!   - Background Postgres outbox relay publishes events to RabbitMQ.
 
-use axum::{
-    routing::{get},
-    Router,
-};
+use axum::{extract::State, http::StatusCode, routing::get, Router};
 use ed_cache::Cache;
 use ed_messaging_rabbitmq::{IEventBus, OutboxRelayService};
 use ed_persistence_mongo::MongoRepo;
@@ -29,13 +26,15 @@ pub async fn run() -> anyhow::Result<()> {
     let mongo = ed_persistence_mongo::MongoDb::connect(&cfg.mongo_url, "ed")
         .await
         .map_err(|e| anyhow::anyhow!("mongo: {e}"))?;
+    let health_mongo = mongo.clone();
     let mongo_repo = MongoRepo::new(mongo);
 
     let pool = PgPool::connect(&cfg.database_url).await?;
     let outbox: Arc<dyn ed_persistence_postgres::OutboxStore> =
-    Arc::new(ed_persistence_postgres::EfOutboxStore { pool: pool.clone() });
+        Arc::new(ed_persistence_postgres::EfOutboxStore { pool: pool.clone() });
     sqlx::migrate!("../../packages/persistence-postgres/src/migrations")
-        .run(&pool).await
+        .run(&pool)
+        .await
         .map_err(|e| anyhow::anyhow!("migration failed: {e}"))?;
 
     let redis_cfg = deadpool_redis::Config::from_url(&cfg.redis_url);
@@ -60,9 +59,17 @@ pub async fn run() -> anyhow::Result<()> {
         backoff_max_ms: 60_000,
     });
     let relay_clone = Arc::clone(&relay);
-    tokio::spawn(async move { relay_clone.run().await; });
+    tokio::spawn(async move {
+        relay_clone.run().await;
+    });
 
-    let room_state = RoomAppState { repo: mongo_repo, cache, hub: crate::ws::RoomHub::default(), outbox };
+    let health_cache = cache.clone();
+    let room_state = RoomAppState {
+        repo: mongo_repo,
+        cache,
+        hub: crate::ws::RoomHub::default(),
+        outbox,
+    };
     let janitor_hub = room_state.hub.clone();
     tokio::spawn(async move {
         // Issue #249: idle-room janitor. Every 60 s, evict rooms
@@ -78,8 +85,8 @@ pub async fn run() -> anyhow::Result<()> {
     });
 
     // Issue #217: enforce internal-JWT auth on every non-healthz route.
-    let internal_secret = std::env::var("INTERNAL_SERVICE_TOKEN_SECRET")
-        .unwrap_or_else(|_| "dev-only-secret".into());
+    let internal_secret =
+        std::env::var("INTERNAL_SERVICE_TOKEN_SECRET").unwrap_or_else(|_| "dev-only-secret".into());
     let verifier = Arc::new(ed_auth::JwtVerifier::new_from_secret(
         internal_secret.as_bytes(),
         "ed-gateway",
@@ -87,17 +94,60 @@ pub async fn run() -> anyhow::Result<()> {
     ));
 
     let router = Router::new()
-        .route("/healthz", get(|| async { "ok" }))
         .route("/api/rooms", get(list_rooms).post(create_room))
         .route("/api/rooms/:id", get(get_room).delete(delete_room))
         .route("/api/rooms/:id/commits", axum::routing::post(commit_latex))
         .route("/api/v1/room-service/ws/room/:id", get(ws_handler))
         .with_state(room_state)
-        .layer(axum::middleware::from_fn_with_state(verifier.clone(), crate::auth::require_internal_auth))
+        .merge(
+            Router::new()
+                .route("/healthz", get(healthz))
+                .with_state(Health {
+                    mongo: health_mongo,
+                    pool: pool.clone(),
+                    cache: health_cache,
+                    event_bus: Arc::clone(&event_bus),
+                }),
+        )
+        .layer(axum::middleware::from_fn_with_state(
+            verifier.clone(),
+            crate::auth::require_internal_auth,
+        ))
         .layer(TraceLayer::new_for_http());
 
     let addr: SocketAddr = format!("{}:{}", cfg.host, cfg.port).parse()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
     tracing::info!(addr = %addr, "room-service listening");
     Ok(axum::serve(listener, router).await?)
+}
+
+#[derive(Clone)]
+struct Health {
+    mongo: ed_persistence_mongo::MongoDb,
+    pool: PgPool,
+    cache: Cache,
+    event_bus: Arc<dyn IEventBus>,
+}
+
+/// Readiness: every dependency the service needs must answer.
+async fn healthz(State(health): State<Health>) -> (StatusCode, &'static str) {
+    if health
+        .mongo
+        .database()
+        .run_command(bson::doc! { "ping": 1 })
+        .await
+        .is_err()
+    {
+        return (StatusCode::SERVICE_UNAVAILABLE, "mongodb unavailable");
+    }
+    if sqlx::query("SELECT 1").execute(&health.pool).await.is_err() {
+        return (StatusCode::SERVICE_UNAVAILABLE, "postgres unavailable");
+    }
+    if health.cache.ping().await.is_err() {
+        return (StatusCode::SERVICE_UNAVAILABLE, "redis unavailable");
+    }
+    if !health.event_bus.is_healthy().await {
+        return (StatusCode::SERVICE_UNAVAILABLE, "rabbitmq unavailable");
+    }
+    (StatusCode::OK, "ok")
 }

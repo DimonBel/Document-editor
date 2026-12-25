@@ -1,7 +1,7 @@
 //! Unit tests for `ed-errors`: AppError -> ProblemDetails mapping.
 
-use ed_errors::{AppError, ProblemDetails};
 use ed_domain::DomainError;
+use ed_errors::{AppError, ProblemDetails};
 
 #[test]
 fn validation_maps_to_422() {
@@ -46,7 +46,13 @@ fn internal_maps_to_500() {
 #[test]
 fn domain_error_propagates_status() {
     let cases: &[(DomainError, u16)] = &[
-        (DomainError::NotFound { entity: "x".into(), id: "1".into() }, 404),
+        (
+            DomainError::NotFound {
+                entity: "x".into(),
+                id: "1".into(),
+            },
+            404,
+        ),
         (DomainError::Validation("x".into()), 422),
         (DomainError::Conflict("x".into()), 409),
         (DomainError::Unauthorized("x".into()), 401),
@@ -78,7 +84,13 @@ fn problem_details_serialises_to_json() {
 #[test]
 fn problem_details_uses_type_field_not_kind() {
     // serde(rename = "type") on a Rust field named `kind` -- ensure the wire key is "type"
-    let p = ProblemDetails { kind: "about:blank#400".into(), title: "t".into(), status: 400, detail: None, instance: None };
+    let p = ProblemDetails {
+        kind: "about:blank#400".into(),
+        title: "t".into(),
+        status: 400,
+        detail: None,
+        instance: None,
+    };
     let j = serde_json::to_string(&p).unwrap();
     assert!(j.contains("\"type\":"));
     assert!(!j.contains("\"kind\":"));

@@ -12,6 +12,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
 
+/// Every token is issued and checked on the same host, so little clock drift
+/// is possible. The library default of 60 s keeps expired tokens alive too long.
+const CLOCK_LEEWAY_SECS: u64 = 5;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Claims {
     pub iss: String,
@@ -40,7 +44,9 @@ pub struct KeyManager {
 }
 
 impl KeyManager {
-    pub fn new() -> anyhow::Result<Self> { Self::new_persisted(None) }
+    pub fn new() -> anyhow::Result<Self> {
+        Self::new_persisted(None)
+    }
 
     /// Construct (or load) the gateway's RSA keypair.
     /// Issue #212: previously the keypair was regenerated on every restart,
@@ -62,7 +68,9 @@ impl KeyManager {
         let km = Self::from_pem(pem_str.as_str())?;
 
         if let Some(p) = path {
-            if let Some(parent) = p.parent() { let _ = std::fs::create_dir_all(parent); }
+            if let Some(parent) = p.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
             if let Err(e) = std::fs::write(p, pem_str.as_bytes()) {
                 tracing::warn!(error = %e, path = %p.display(), "could not persist RSA keypair");
             }
@@ -96,19 +104,29 @@ impl KeyManager {
         })
     }
 
-    pub fn kid(&self) -> &str { &self.kid }
-    pub fn public_jwk(&self) -> &serde_json::Value { &self.public_jwk }
-    pub fn pub_n_b64(&self) -> &str { &self.pub_key_n_b64 }
-    pub fn pub_e_b64(&self) -> &str { &self.pub_key_e_b64 }
+    pub fn kid(&self) -> &str {
+        &self.kid
+    }
+    pub fn public_jwk(&self) -> &serde_json::Value {
+        &self.public_jwk
+    }
+    pub fn pub_n_b64(&self) -> &str {
+        &self.pub_key_n_b64
+    }
+    pub fn pub_e_b64(&self) -> &str {
+        &self.pub_key_e_b64
+    }
 
     pub fn sign(&self, claims: &Claims) -> AppResult<String> {
         let mut header = Header::new(Algorithm::RS256);
         header.kid = Some(self.kid.clone());
-        encode(&header, claims, &self.encoding_key).map_err(|e| AppError::Internal(format!("jwt: {e}")))
+        encode(&header, claims, &self.encoding_key)
+            .map_err(|e| AppError::Internal(format!("jwt: {e}")))
     }
 
     pub fn verify(&self, token: &str, issuer: &str, audience: &str) -> AppResult<Claims> {
         let mut v = Validation::new(Algorithm::RS256);
+        v.leeway = CLOCK_LEEWAY_SECS;
         v.set_audience(&[audience]);
         v.set_issuer(&[issuer]);
         decode::<Claims>(token, &self.decoding_key, &v)
@@ -142,7 +160,12 @@ pub fn issue_user_token(
 }
 
 /// Issue a service-to-service internal token (HMAC for simplicity, with separate `internal_secret`).
-pub fn issue_internal_token(secret: &str, issuer: &str, service: &str, ttl_seconds: i64) -> AppResult<String> {
+pub fn issue_internal_token(
+    secret: &str,
+    issuer: &str,
+    service: &str,
+    ttl_seconds: i64,
+) -> AppResult<String> {
     use jsonwebtoken::{EncodingKey, Header};
     let now = chrono::Utc::now().timestamp();
     let claims = serde_json::json!({
@@ -154,13 +177,18 @@ pub fn issue_internal_token(secret: &str, issuer: &str, service: &str, ttl_secon
         "roles": ["service"],
         "scopes": ["internal"],
     });
-    encode(&Header::new(Algorithm::HS256), &claims, &EncodingKey::from_secret(secret.as_bytes()))
-        .map_err(|e| AppError::Internal(format!("internal jwt: {e}")))
+    encode(
+        &Header::new(Algorithm::HS256),
+        &claims,
+        &EncodingKey::from_secret(secret.as_bytes()),
+    )
+    .map_err(|e| AppError::Internal(format!("internal jwt: {e}")))
 }
 
 /// Verify an internal token (HS256, audience = "internal").
 pub fn verify_internal_token(secret: &str, issuer: &str, token: &str) -> AppResult<Claims> {
     let mut v = Validation::new(Algorithm::HS256);
+    v.leeway = CLOCK_LEEWAY_SECS;
     v.set_audience(&["internal"]);
     v.set_issuer(&[issuer]);
     decode::<Claims>(token, &DecodingKey::from_secret(secret.as_bytes()), &v)

@@ -1,9 +1,12 @@
+use crate::error::BrokerError;
+use crate::event_bus::IEventBus;
 use ed_persistence_postgres::OutboxStore;
 use std::sync::Arc;
 use std::time::Duration;
 use tracing::{error, info, warn};
-use crate::event_bus::IEventBus;
-use crate::error::BrokerError;
+
+/// How often finished rows are removed from the outbox table.
+const PURGE_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 pub struct OutboxRelayService {
     pub store: Arc<dyn OutboxStore>,
@@ -23,7 +26,16 @@ pub struct OutboxRelayService {
 
 impl OutboxRelayService {
     pub async fn run(self: Arc<Self>) {
+        let mut next_purge = tokio::time::Instant::now();
         loop {
+            if tokio::time::Instant::now() >= next_purge {
+                next_purge += PURGE_INTERVAL;
+                match self.store.purge_finished().await {
+                    Ok(0) => {}
+                    Ok(removed) => info!(removed, "purged finished outbox rows"),
+                    Err(e) => error!(error = %e, "outbox purge failed"),
+                }
+            }
             if let Err(e) = self.tick().await {
                 error!(error = %e, "outbox relay tick failed");
             }
@@ -46,7 +58,11 @@ impl OutboxRelayService {
             // The payload is already a serialized envelope; forward
             // it through the IEventBus (which uses a non-generic
             // `publish_value` to stay dyn-compatible).
-            match self.bus.publish_value(&row.topic, row.payload.clone()).await {
+            match self
+                .bus
+                .publish_value(&row.topic, row.payload.clone())
+                .await
+            {
                 Ok(()) => {
                     self.store.mark_sent(row.id).await?;
                 }
@@ -58,9 +74,8 @@ impl OutboxRelayService {
                             .await?;
                         warn!(id = %row.id, "outbox row dead-lettered after max attempts");
                     } else {
-                        let backoff = (self.backoff_base_ms
-                            * (1 << next_attempt.min(8)))
-                        .min(self.backoff_max_ms);
+                        let backoff = (self.backoff_base_ms * (1 << next_attempt.min(8)))
+                            .min(self.backoff_max_ms);
                         self.store
                             .mark_failed(row.id, &e.to_string(), backoff / 1000)
                             .await?;

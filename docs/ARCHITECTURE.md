@@ -295,7 +295,6 @@ All configuration flows through env vars; see `infra/.env.example`.
 | `JWT_AUDIENCE`                 | gateway         | `ed-services`                          |
 | `INTERNAL_SERVICE_TOKEN_SECRET`| gateway         | `changeme` (override in prod!)         |
 | `RUST_LOG`                     | Rust services   | `info,<crate>=debug,tower_http=info`   |
-| `OTEL_EXPORTER_OTLP_ENDPOINT`  | all             | unset (logs only)                      |
 
 ## Operations
 
@@ -327,7 +326,6 @@ See `README.md` for the operator runbook (logs, restart, reset, etc.).
 - `auth-service` (a real Rust OIDC issuer, mirroring RPBI's
   `identity-service`) -- the Python gateway currently owns user
   creation; we may split.
-- OpenTelemetry exporter wiring (`OTEL_EXPORTER_OTLP_ENDPOINT` is
   honored by tracing-subscriber; downstream exporters need to be set
   up per environment).
 - CRDT snapshot persistence in `doc-service` (every 100 ops or 5 sec

@@ -11,30 +11,74 @@ permissions:
   pull-requests: write
 
 jobs:
-  clippy:
-    name: clippy / workspace
-    # Issue #259: was running only `cd backend && cargo clippy --all-targets`,
-    # which excluded the gateway, all `packages/*` crates, and infra scripts.
-    # Switch to the workspace root and target every member.
+  # The Rust version comes from rust-toolchain.toml, so CI and local builds
+  # use the same compiler and the same set of lints.
+  fmt:
+    name: fmt / workspace
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
-      - name: Run clippy (workspace-wide)
-        run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: rustup show
+      - run: cargo fmt --all --check
 
-  # Issue #260: there was no `cargo test --workspace` step at all -- the
-  # extensive unit-test suite in packages/* and the gateway was running
-  # only locally. Add it on every PR.
+  clippy:
+    name: clippy / workspace
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
   test:
     name: test / workspace
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - run: rustup show
       - uses: Swatinem/rust-cache@v2
-      - name: Run cargo test --workspace
-        run: cargo test --workspace --all-targets
+      - run: cargo test --workspace --all-targets --locked
+
+  audit:
+    name: audit / dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo install cargo-audit --locked
+      - run: cargo audit
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm audit --audit-level=high
+        working-directory: frontend
+
+  frontend:
+    name: frontend / build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
+  stack:
+    name: stack / smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose -f infra/docker-compose.yml up -d --build --wait --wait-timeout 300
+      - run: sh infra/smoke.sh
+      - if: failure()
+        run: docker compose -f infra/docker-compose.yml logs --tail 100
+      - if: always()
+        run: docker compose -f infra/docker-compose.yml down -v

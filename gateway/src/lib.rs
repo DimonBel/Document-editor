@@ -11,16 +11,16 @@
 //!
 //! Configuration via env (see `config.rs`).
 
+pub mod app;
+pub mod auth;
 pub mod config;
 pub mod error;
-pub mod state;
-pub mod security;
-pub mod auth;
-pub mod proxy;
-pub mod ws;
-pub mod middleware;
-pub mod realtime;
 pub mod health;
-pub mod app;
+pub mod middleware;
+pub mod proxy;
+pub mod realtime;
+pub mod security;
+pub mod state;
+pub mod ws;
 
 pub use realtime::SubscriberTable;
