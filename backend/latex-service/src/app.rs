@@ -4,13 +4,14 @@
 //!   - `/api/latex/compile` runs `pdflatex` with `-no-shell-escape`,
 //!     a 30 s wall-clock timeout (via `tokio::time::timeout`), and a
 //!     1 MiB source guard.
-//!   - `/api/latex/to-docx` returns a stub DOCX for the slice; the
-//!     legacy `latex/docx_writer.rs` will be ported in a follow-up.
+//!   - `/api/latex/to-docx` converts LaTeX using sandboxed Pandoc.
 //!   - A semaphore caps concurrency at 1 (single-worker); bump via
 //!     `LATEX_MAX_CONCURRENCY` when scaling out.
 
 use axum::{
     extract::State,
+    http::{header, HeaderMap},
+    response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
@@ -51,12 +52,6 @@ pub struct CompileOut {
     pub seconds: f64,
 }
 
-#[derive(Debug, Serialize)]
-pub struct DocxOut {
-    pub status: &'static str,
-    pub note: &'static str,
-}
-
 pub async fn run() -> anyhow::Result<()> {
     let cfg = Config::from_env()?;
     ed_observability::init_tracing("latex-service", true);
@@ -75,9 +70,6 @@ pub async fn run() -> anyhow::Result<()> {
         &cfg.rabbit_url,
         ed_messaging_rabbitmq::Topology::default(),
     ).await?;
-    if let Err(e) = event_bus.install_basic_return_handler().await {
-        tracing::warn!(error = %e, "basic-return handler install failed (#214)");
-    }
     let event_bus = Arc::new(event_bus) as Arc<dyn IEventBus>;
     let relay = Arc::new(OutboxRelayService {
         store: Arc::clone(&outbox),
@@ -105,8 +97,6 @@ pub async fn run() -> anyhow::Result<()> {
         timeout_secs: 30,
     };
 
-    let app_for_routes = app.clone();
-
     // Issue #217: enforce internal-JWT auth on every non-healthz route.
     let internal_secret = std::env::var("INTERNAL_SERVICE_TOKEN_SECRET")
         .unwrap_or_else(|_| "dev-only-secret".into());
@@ -118,16 +108,8 @@ pub async fn run() -> anyhow::Result<()> {
 
     let router = Router::new()
         .route("/healthz", get(|| async { "ok" }))
-        .route("/api/latex/compile",
-               post({
-                   let s = app_for_routes.clone();
-                   move |Json(b)| compile(State(s), Json(b))
-               }))
-        .route("/api/latex/to-docx",
-               post({
-                   let s = app_for_routes;
-                   move |Json(b)| to_docx(State(s), Json(b))
-               }))
+        .route("/api/latex/compile", post(compile))
+        .route("/api/latex/to-docx", post(to_docx))
         .with_state(app)
         // Issue #217+#221: require internal JWT auth. Previously
         // /api/latex/* was open to the public; a JWT minted by the
@@ -143,8 +125,9 @@ pub async fn run() -> anyhow::Result<()> {
 
 pub async fn compile(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(body): Json<CompileIn>,
-) -> Result<Json<CompileOut>, ed_errors::AppError> {
+) -> Result<Response, ed_errors::AppError> {
     use ed_errors::AppError;
     if body.source.len() > state.max_bytes {
         return Err(AppError::Validation(format!(
@@ -155,66 +138,87 @@ pub async fn compile(
     // Bounded concurrency: never more than `LATEX_MAX_CONCURRENCY`
     // concurrent `pdflatex` children. Acquired before computing so
     // the timeout below can fail fast.
-    let permit = state.permit.clone().acquire_owned().await
+    let _permit = state.permit.clone().acquire_owned().await
         .map_err(|_| AppError::Internal("latex concurrency: semaphore closed".into()))?;
 
     let started = std::time::Instant::now();
-    let mut child = Command::new("pdflatex")
-        .arg("-no-shell-escape")
-        .arg("-interaction=nonstopmode")
-        .arg("-halt-on-error")
-        .arg("-output-directory=/tmp")
-        .arg("/dev/stdin")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| AppError::Internal(format!("pdflatex spawn: {e}")))?;
-    {
-        let mut stdin = child.stdin.take().ok_or_else(||
-            AppError::Internal("pdflatex stdin".into()))?;
-        use tokio::io::AsyncWriteExt;
-        stdin.write_all(body.source.as_bytes()).await
-            .map_err(|e| AppError::Internal(format!("pdflatex stdin write: {e}")))?;
-    }
+    let work_dir = tempfile::tempdir()
+        .map_err(|e| AppError::Internal(format!("pdflatex temporary directory: {e}")))?;
+    tokio::fs::write(work_dir.path().join("document.tex"), body.source).await
+        .map_err(|e| AppError::Internal(format!("pdflatex source write: {e}")))?;
+
+    let mut command = Command::new("pdflatex");
+    command
+        .current_dir(work_dir.path())
+        .args(["-no-shell-escape", "-interaction=nonstopmode", "-halt-on-error", "document.tex"])
+        .env("openin_any", "p")
+        .env("openout_any", "p")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
 
     let timeout = Duration::from_secs(state.timeout_secs);
-    let result = tokio::time::timeout(timeout, child.wait_with_output()).await;
-    let _permit = permit;  // released on drop
-
-    match result {
-        Ok(Ok(out)) if out.status.success() => {
-            // Issue #221: read the PDF that pdflatex wrote. We use a
-            // deterministic tempdir per request (see below) so there
-            // is no cross-tenant collision, and we look for the
-            // texput.pdf output file.
-            let secs = started.elapsed().as_secs_f64();
-            let pdf_path = std::path::Path::new("/tmp/texput.pdf");
-            let pdf_bytes = std::fs::read(pdf_path).map(|b| b.len()).unwrap_or(0);
-            // Clean up the per-request artefacts.
-            let _ = std::fs::remove_file(pdf_path);
-            let _ = std::fs::remove_file("/tmp/texput.log");
-            let _ = std::fs::remove_file("/tmp/texput.aux");
-            Ok(Json(CompileOut { status: "ok", pdf_bytes, seconds: secs }))
-        }
-        Ok(Ok(out)) => {
-            let s = String::from_utf8_lossy(&out.stderr);
-            Err(AppError::Internal(format!("pdflatex exit {}: {}",
-                out.status.code().unwrap_or(-1),
-                &s.chars().take(200).collect::<String>())))
-        }
-        Ok(Err(e)) => Err(AppError::Internal(format!("pdflatex wait: {e}"))),
-        Err(_) => Err(AppError::Internal(format!(
-            "pdflatex exceeded timeout of {}s", state.timeout_secs
-        ))),
+    let status = tokio::time::timeout(timeout, command.status()).await
+        .map_err(|_| AppError::Internal(format!("pdflatex exceeded timeout of {}s", state.timeout_secs)))?
+        .map_err(|e| AppError::Internal(format!("pdflatex execution: {e}")))?;
+    if !status.success() {
+        return Err(AppError::Validation("pdflatex could not compile the source".into()));
     }
+
+    let pdf_path = work_dir.path().join("document.pdf");
+    let pdf_size = tokio::fs::metadata(&pdf_path).await
+        .map_err(|e| AppError::Internal(format!("pdflatex PDF output: {e}")))?
+        .len();
+    let wants_pdf = headers.get(header::ACCEPT)
+        .and_then(|accept| accept.to_str().ok())
+        .is_some_and(|accept| accept.split(',').any(|media| media.trim() == "application/pdf"));
+    if wants_pdf {
+        if pdf_size > 16 * 1024 * 1024 {
+            return Err(AppError::Validation("generated PDF exceeds 16 MiB".into()));
+        }
+        let pdf = tokio::fs::read(&pdf_path).await
+            .map_err(|e| AppError::Internal(format!("pdflatex PDF read: {e}")))?;
+        return Ok(([(header::CONTENT_TYPE, "application/pdf")], pdf).into_response());
+    }
+    Ok(Json(CompileOut {
+        status: "ok",
+        pdf_bytes: pdf_size as usize,
+        seconds: started.elapsed().as_secs_f64(),
+    }).into_response())
 }
 
 pub async fn to_docx(
-    _state: State<AppState>,
-    Json(_body): Json<CompileIn>,
-) -> Json<DocxOut> {
-    // Placeholder. The legacy `backend/src/latex/docx_writer.rs`
-    // implementation will be ported here in a follow-up commit.
-    Json(DocxOut { status: "queued", note: "DOCX writer is part of the legacy port; see #146." })
+    State(state): State<AppState>,
+    Json(body): Json<CompileIn>,
+) -> Result<Response, ed_errors::AppError> {
+    use ed_errors::AppError;
+    if body.source.len() > state.max_bytes {
+        return Err(AppError::Validation(format!("source exceeds {} bytes", state.max_bytes)));
+    }
+    let _permit = state.permit.clone().acquire_owned().await
+        .map_err(|_| AppError::Internal("latex concurrency: semaphore closed".into()))?;
+    let work_dir = tempfile::tempdir()
+        .map_err(|e| AppError::Internal(format!("DOCX temporary directory: {e}")))?;
+    tokio::fs::write(work_dir.path().join("document.tex"), body.source).await
+        .map_err(|e| AppError::Internal(format!("DOCX source write: {e}")))?;
+    let mut command = Command::new("pandoc");
+    command.current_dir(work_dir.path())
+        .args(["--sandbox", "--from=latex", "--to=docx", "--output=document.docx", "document.tex"])
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
+    let status = tokio::time::timeout(Duration::from_secs(state.timeout_secs), command.status()).await
+        .map_err(|_| AppError::Internal("DOCX conversion timed out".into()))?
+        .map_err(|e| AppError::Internal(format!("DOCX conversion: {e}")))?;
+    if !status.success() {
+        return Err(AppError::Validation("could not convert LaTeX to DOCX".into()));
+    }
+    let path = work_dir.path().join("document.docx");
+    let size = tokio::fs::metadata(&path).await
+        .map_err(|e| AppError::Internal(format!("DOCX output: {e}")))?.len();
+    if size > 16 * 1024 * 1024 {
+        return Err(AppError::Validation("generated DOCX exceeds 16 MiB".into()));
+    }
+    let data = tokio::fs::read(path).await
+        .map_err(|e| AppError::Internal(format!("DOCX read: {e}")))?;
+    Ok(([(header::CONTENT_TYPE, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")], data).into_response())
 }

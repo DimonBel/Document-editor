@@ -1,5 +1,6 @@
 import { List, Typography } from 'antd';
-import { useOutline, OutlineEntry } from './outline';
+import { useOutline } from './editor/useOutline';
+import type { OutlineEntry } from './utils/extractOutline';
 
 interface Props {
   source: string;
@@ -34,13 +35,16 @@ export function OutlinePanel({ source, onJump }: Props) {
       size="small"
       dataSource={entries}
       renderItem={(entry: OutlineEntry) => (
-        <List.Item
-          className={`ltx-outline__item ltx-outline__item--l${entry.level}`}
-          onClick={() => onJump?.(entry.line)}
-          style={{ cursor: onJump ? 'pointer' : 'default' }}
-        >
-          <span className="ltx-outline__title">{entry.title}</span>
-          <span className="ltx-outline__line">L{entry.line}</span>
+        <List.Item className={`ltx-outline__item ltx-outline__item--l${entry.level}`}>
+          <button
+            type="button"
+            className="ltx-outline__btn"
+            onClick={() => onJump?.(entry.line)}
+            disabled={!onJump}
+          >
+            <span className="ltx-outline__title">{entry.title}</span>
+            <span className="ltx-outline__line">L{entry.line}</span>
+          </button>
         </List.Item>
       )}
     />

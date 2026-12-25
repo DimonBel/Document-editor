@@ -4,10 +4,8 @@ use std::sync::Arc;
 
 use base64::Engine;
 use jsonwebtoken::{decode, encode, Algorithm, DecodingKey, EncodingKey, Header, Validation};
-use parking_lot::RwLock;
 use rand::rngs::OsRng;
-use rsa::pkcs8::{EncodePrivateKey, LineEnding};
-use rsa::pkcs8::{DecodePrivateKey, DecodePublicKey};
+use rsa::pkcs8::{DecodePrivateKey, EncodePrivateKey, LineEnding};
 use rsa::traits::PublicKeyParts;
 use rsa::{RsaPrivateKey, RsaPublicKey};
 use serde::{Deserialize, Serialize};
@@ -59,35 +57,9 @@ impl KeyManager {
                 }
             }
         }
-        let mut rng = OsRng;
-        let sk = RsaPrivateKey::new(&mut rng, 2048)?;
-        let pk = RsaPublicKey::from(&sk);
-
-        let pem = sk.to_pkcs8_pem(rsa::pkcs8::LineEnding::LF)?;
-        let pem_str = String::from_utf8(pem.as_bytes().to_vec())?;
-        let kid = "ed-gateway-1".to_string();
-
-        // Build JWK
-        let n_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(pk.n().to_bytes_be());
-        let e_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(pk.e().to_bytes_be());
-        let jwk = serde_json::json!({
-            "kty": "RSA",
-            "kid": kid,
-            "use": "sig",
-            "alg": "RS256",
-            "n": n_b64,
-            "e": e_b64,
-        });
-
-        let km = Self {
-            encoding_key: EncodingKey::from_rsa_pem(pem.as_bytes())?,
-            decoding_key: DecodingKey::from_rsa_pem(pem.as_bytes())?,
-            private_pem: pem_str.clone(),
-            public_jwk: jwk,
-            kid,
-            pub_key_n_b64: n_b64,
-            pub_key_e_b64: e_b64,
-        };
+        let sk = RsaPrivateKey::new(&mut OsRng, 2048)?;
+        let pem_str = sk.to_pkcs8_pem(LineEnding::LF)?;
+        let km = Self::from_pem(pem_str.as_str())?;
 
         if let Some(p) = path {
             if let Some(parent) = p.parent() { let _ = std::fs::create_dir_all(parent); }
@@ -100,12 +72,8 @@ impl KeyManager {
 
     fn from_pem(pem_str: &str) -> anyhow::Result<Self> {
         let pem_bytes = pem_str.as_bytes();
-        let pk = RsaPublicKey::from_public_key_pem(pem_str)
-            .or_else(|_| -> anyhow::Result<RsaPublicKey> {
-                // not directly loadable as public-only; try parsing as private
-                let sk = rsa::RsaPrivateKey::from_pkcs8_pem(pem_str)?;
-                Ok(RsaPublicKey::from(&sk))
-            })?;
+        let sk = RsaPrivateKey::from_pkcs8_pem(pem_str)?;
+        let pk = RsaPublicKey::from(&sk);
         let kid = "ed-gateway-1".to_string();
         let n_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(pk.n().to_bytes_be());
         let e_b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(pk.e().to_bytes_be());
@@ -119,7 +87,7 @@ impl KeyManager {
         });
         Ok(Self {
             encoding_key: EncodingKey::from_rsa_pem(pem_bytes)?,
-            decoding_key: DecodingKey::from_rsa_pem(pem_bytes)?,
+            decoding_key: DecodingKey::from_rsa_components(&n_b64, &e_b64)?,
             private_pem: pem_str.to_string(),
             public_jwk: jwk,
             kid,

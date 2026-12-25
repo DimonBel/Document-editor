@@ -49,9 +49,6 @@ pub async fn run() -> anyhow::Result<()> {
         ed_messaging_rabbitmq::Topology::default(),
     )
     .await?;
-    if let Err(e) = event_bus.install_basic_return_handler().await {
-        tracing::warn!(error = %e, "basic-return handler install failed (#214)");
-    }
     let event_bus = Arc::new(event_bus) as Arc<dyn IEventBus>;
     let relay = Arc::new(OutboxRelayService {
         store: Arc::clone(&outbox),
@@ -82,11 +79,11 @@ pub async fn run() -> anyhow::Result<()> {
         .route("/healthz", get(|| async { "ok" }))
         .route("/api/documents", get(list_documents).post(create_document))
         // Issue #222: register the previously-orphaned update handler on PUT.
-        .route("/api/documents/{id}",
+        .route("/api/documents/:id",
                get(get_document)
                    .put(update_document)
                    .delete(delete_document))
-        .route("/api/v1/doc-service/ws/doc/{id}", get(ws_handler))
+        .route("/api/v1/doc-service/ws/doc/:id", get(ws_handler))
         .with_state(app.clone())
         .layer(axum::middleware::from_fn_with_state(verifier.clone(), crate::auth::require_internal_auth))
         .layer(TraceLayer::new_for_http());

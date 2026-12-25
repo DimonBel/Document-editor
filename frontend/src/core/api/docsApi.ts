@@ -1,31 +1,15 @@
-import { DocInfo } from '../../types';
+import type { DocInfo } from '../../types';
+import { requestJson } from './request';
 
-const BASE = '/api';
+export { ApiError } from './request';
 
-export class ApiError extends Error {
-  status: number;
-
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-    this.name = 'ApiError';
-  }
-}
-
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json' },
-    ...init,
-  });
-  if (!res.ok) {
-    const body = await res.text().catch(() => res.statusText);
-    throw new ApiError(res.status, body);
-  }
-  return res.json() as Promise<T>;
-}
+const BASE = '/api/v1/doc-service/api/documents';
 
 export const docsApi = {
-  list: () => request<DocInfo[]>('/documents'),
-  get: (id: string) => request<DocInfo>(`/documents/${id}`),
-  create: (title: string) => request<DocInfo>('/documents', { method: 'POST', body: JSON.stringify({ title }) }),
+  list: async () => (await requestJson<{ items: DocInfo[] }>(BASE)).items,
+  get: (id: string) => requestJson<DocInfo>(`${BASE}/${encodeURIComponent(id)}`),
+  create: (title: string) => requestJson<DocInfo>(BASE, {
+    method: 'POST',
+    body: JSON.stringify({ title }),
+  }),
 };

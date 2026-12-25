@@ -1,10 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
 import { roomsApi } from '../../core/api/roomsApi';
+import { useAccount } from '../account/accountContext';
 import { RoomInfo } from '../../types';
 
 const POLL_INTERVAL = 6000;
 
 export function useRoomList() {
+  const { id: accountId } = useAccount();
   const [rooms, setRooms] = useState<RoomInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -27,10 +29,10 @@ export function useRoomList() {
   }, [fetchRooms]);
 
   const createRoom = useCallback(async (name: string) => {
-    const room = await roomsApi.create(name);
+    const room = await roomsApi.create(name, accountId);
     await fetchRooms();
     return room;
-  }, [fetchRooms]);
+  }, [accountId, fetchRooms]);
 
   const getRoom = useCallback((id: string) => roomsApi.get(id), []);
 

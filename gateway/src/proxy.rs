@@ -12,7 +12,7 @@
 
 use axum::{
     body::{to_bytes, Body},
-    extract::{Path, Query, State},
+    extract::{Path, State},
     http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode},
     response::{IntoResponse, Response},
 };
@@ -78,7 +78,7 @@ pub async fn proxy(
         let name = k.as_str().to_lowercase();
         if matches!(name.as_str(),
             "host" | "content-length" | "connection" | "transfer-encoding"
-            | "keep-alive" | "upgrade" | "authorization" | "x-gateway"
+            | "keep-alive" | "upgrade" | "authorization" | "cookie" | "x-gateway"
         ) { continue; }
         req = req.header(k.as_str(), v.as_bytes());
         header_count += 1;

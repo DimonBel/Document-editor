@@ -9,7 +9,7 @@ use axum::{
 use std::net::SocketAddr;
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
 
-use crate::auth::{internal_token, login, refresh};
+use crate::auth::{browser_session, internal_token, login, logout, refresh, register};
 use crate::health::healthz;
 use crate::middleware::{
     correlation::correlation_middleware, idempotency::idempotency_middleware,
@@ -47,7 +47,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/healthz", get(healthz))
         .route("/.well-known/jwks.json", get(jwks))
         // Auth (no JWT required)
+        .route("/auth/register", post(register))
         .route("/auth/login", post(login))
+        .route("/auth/session", get(browser_session))
+        .route("/auth/logout", post(logout))
         .route("/auth/refresh", post(refresh))
         .route("/auth/internal", post(internal_token))
         // Realtime SSE

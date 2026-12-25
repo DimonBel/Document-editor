@@ -17,6 +17,7 @@ pub struct AppState {
     pub keys: Arc<KeyManager>,
     pub redis: RedisPool,
     pub http: reqwest::Client,
+    pub identity_http: reqwest::Client,
     pub ws_clients: Arc<Mutex<SubscriberTable>>,
     pub rabbit_channel: Arc<tokio::sync::Mutex<Option<lapin::Channel>>>,
     pub rabbit_url: String,
@@ -40,6 +41,11 @@ impl AppState {
             .user_agent("ed-gateway/0.1")
             .timeout(std::time::Duration::from_secs(30))
             .pool_idle_timeout(std::time::Duration::from_secs(90))
+            .build()?;
+
+        let identity_http = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(std::time::Duration::from_secs(10))
             .build()?;
 
         // Seed the in-memory user store from env (operator-seeded; production
@@ -86,6 +92,7 @@ impl AppState {
             keys,
             redis,
             http,
+            identity_http,
             ws_clients: Arc::new(Mutex::new(SubscriberTable::default())),
             rabbit_channel: Arc::new(tokio::sync::Mutex::new(None)),
             rabbit_url: cfg.rabbitmq_url.clone(),

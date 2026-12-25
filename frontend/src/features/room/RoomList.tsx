@@ -16,7 +16,10 @@ export function RoomList({ rooms, loading, error, onJoin, onRefresh }: RoomListP
   if (loading) {
     return (
       <div style={{ textAlign: 'center', padding: '24px 0' }}>
-        <Spin tip="Loading rooms…" />
+        <Spin />
+        <Text type="secondary" style={{ display: 'block', marginTop: 8 }}>
+          Loading rooms…
+        </Text>
       </div>
     );
   }
@@ -63,11 +66,11 @@ export function RoomList({ rooms, loading, error, onJoin, onRefresh }: RoomListP
           <List.Item.Meta
             title={<span style={{ fontWeight: 600 }}>{room.name}</span>}
             description={
-              <span style={{ fontSize: 11, color: '#9ca3af' }}>
+              <span style={{ fontSize: 11, color: 'var(--color-neutral-400, #a8a096)' }}>
                 {room.id}
                 &nbsp;·&nbsp;
                 <Badge status="processing" />
-                {room.client_count ?? 0} online
+                {room.client_count !== undefined ? `${room.client_count} online` : ''}
               </span>
             }
           />

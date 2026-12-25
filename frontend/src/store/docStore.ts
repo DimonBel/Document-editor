@@ -27,7 +27,7 @@ export const useDocStore = create<DocState>((set) => ({
   content: '',
   version: 0,
   connected: false,
-  joinDoc: (docId, docTitle) => set({ docId, docTitle }),
+  joinDoc: (docId, docTitle) => set({ docId, docTitle, content: '', version: 0, connected: false }),
   leaveDoc: () => set({ docId: null, docTitle: null, content: '', version: 0, connected: false }),
   setContent: (content) => set({ content }),
   setVersion: (version) => set({ version }),

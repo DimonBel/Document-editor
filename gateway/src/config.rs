@@ -23,6 +23,8 @@ pub struct Config {
     pub jwks_url: String,
     pub internal_service_token_secret: String,
     pub otel_endpoint: String,
+    pub identity_url: String,
+    pub editor_origin: String,
     pub rate_limit: HashMap<String, (u32, u32)>,  // prefix -> (capacity, refill_per_sec)
     pub services: HashMap<String, UpstreamConfig>,
     /// Path on disk where the gateway persists its RSA keypair (issue #212).
@@ -67,6 +69,18 @@ impl Config {
             std::process::exit(78);
         }
 
+        let identity_url = env::var("IDENTITY_SERVICE_URL")
+            .unwrap_or_else(|_| "http://identity-service:8080".into());
+        let origin = env::var("EDITOR_ORIGIN")
+            .unwrap_or_else(|_| "http://localhost:5173".into());
+        let editor_url = url::Url::parse(&origin)?;
+        let editor_origin = editor_url.origin().ascii_serialization();
+        anyhow::ensure!(
+            matches!(editor_url.scheme(), "http" | "https")
+                && origin.trim_end_matches('/') == editor_origin,
+            "EDITOR_ORIGIN must be an HTTP or HTTPS origin"
+        );
+
         let otel_endpoint = env::var("OTEL_EXPORTER_OTLP_ENDPOINT").unwrap_or_default();
 
         // Default rate-limit: 100 req / 60 sec for /api/v1/*
@@ -87,7 +101,7 @@ impl Config {
             .unwrap_or_else(|_| "/var/lib/ed/gateway/keys.json".into());
 
         Ok(Self { host, port, service_name, database_url, mongo_url, redis_url, rabbitmq_url,
-                  jwt_issuer, jwt_audience, jwks_url, internal_service_token_secret, otel_endpoint,
+                  jwt_issuer, jwt_audience, jwks_url, internal_service_token_secret, otel_endpoint, identity_url, editor_origin,
                   rate_limit, services, keys_path })
     }
 

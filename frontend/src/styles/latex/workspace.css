@@ -1,0 +1,267 @@
+/* ── Page shell ── */
+.ltx-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--color-bg);
+  color: var(--color-neutral-900);
+  font-family: var(--font-sans);
+}
+
+/* ── Header ── */
+.ltx-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 54px;
+  padding: 6px 14px;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+  flex-shrink: 0;
+}
+
+.ltx-header__left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ltx-header__right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ltx-title {
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--color-neutral-900);
+  white-space: nowrap;
+}
+
+.ltx-compile-status:empty {
+  display: none;
+}
+
+.ltx-btn-label {
+  white-space: nowrap;
+}
+
+.ltx-outline-toggle {
+  display: none;
+}
+
+/* Status badges */
+.ltx-badge {
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: var(--radius-full);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.ltx-badge--success { background: var(--color-success-50); color: var(--color-success-500); }
+.ltx-badge--error   { background: #fdf1ef; color: #b42318; }
+.ltx-badge--loading { background: var(--color-brand-50); color: var(--color-brand-600); }
+
+/* ── Workspace ── */
+.ltx-workspace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  background: var(--color-surface);
+}
+
+/* ── Panels ── */
+.ltx-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--color-surface);
+}
+
+.ltx-panel--editor {
+  flex: 0 0 56%;
+}
+
+.ltx-panel--preview {
+  flex: 1 1 0;
+  position: relative;
+  background: var(--color-neutral-100);
+}
+
+.ltx-panel__label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 12px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--color-neutral-500);
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+  flex-shrink: 0;
+}
+
+.ltx-panel__hint {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--color-neutral-400);
+}
+
+.ltx-panel__spacer {
+  flex: 1;
+}
+
+.ltx-panel__label .ant-btn {
+  height: 24px;
+  font-size: 12px;
+}
+
+/* ── Divider ── */
+.ltx-divider {
+  position: relative;
+  flex: 0 0 6px;
+  width: 6px;
+  background: transparent;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.ltx-divider::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 2px;
+  background: var(--color-border);
+  transition: background var(--transition-fast);
+}
+
+.ltx-divider:hover::after,
+.ltx-divider:focus-visible::after {
+  background: var(--color-brand-500);
+}
+
+.ltx-divider:focus-visible {
+  outline: 2px solid var(--color-brand-600);
+  outline-offset: -2px;
+}
+
+/* ── Collaborator bar ── */
+.ltx-collab-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  background: var(--color-neutral-50);
+  border-bottom: 1px solid var(--color-border);
+  font-size: 12px;
+  color: var(--color-neutral-600);
+  overflow-x: auto;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ltx-collab-label {
+  font-weight: 600;
+  color: var(--color-neutral-700);
+}
+
+.ltx-collab-empty {
+  color: var(--color-neutral-400);
+}
+
+/* ── Mobile tabs / outline drawer ── */
+.ltx-mobile-tabs {
+  display: none;
+  flex-shrink: 0;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.ltx-mobile-tabs .ant-tabs-nav {
+  margin: 0 !important;
+  padding: 0 12px;
+}
+
+.ltx-mobile-tabs .ant-tabs-content-holder {
+  display: none;
+}
+
+.ltx-outline-drawer .ltx-outline {
+  padding: 0;
+}
+
+.ltx-outline-drawer .ltx-outline__item {
+  padding: 8px 6px !important;
+}
+
+@media (max-width: 900px) {
+  .ltx-panel--outline,
+  .ltx-divider {
+    display: none;
+  }
+
+  .ltx-panel--editor {
+    flex: 1 1 auto !important;
+    width: auto;
+  }
+
+  .ltx-workspace[data-mobile-view='source'] .ltx-panel--preview {
+    display: none;
+  }
+
+  .ltx-workspace[data-mobile-view='preview'] .ltx-panel--editor {
+    display: none;
+  }
+
+  .ltx-mobile-tabs {
+    display: block;
+  }
+
+  .ltx-outline-toggle {
+    display: inline-flex;
+  }
+
+  .ltx-panel__hint {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .ltx-header {
+    padding: 6px 8px;
+    gap: 6px;
+  }
+
+  .ltx-header__right {
+    gap: 4px;
+  }
+
+  .ltx-outline-toggle .ltx-btn-label,
+  .ltx-templates-btn .ltx-btn-label,
+  .ltx-room-btn .ltx-btn-label {
+    display: none;
+  }
+}

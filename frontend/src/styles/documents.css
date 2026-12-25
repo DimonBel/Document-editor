@@ -1,0 +1,308 @@
+@import './tokens.css';
+
+.doc-page {
+  height: 100%;
+  background: var(--color-bg);
+}
+
+.doc-layout {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+}
+
+/* ── Library picker ── */
+.doc-picker {
+  flex: 0 0 236px;
+  width: 236px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 12px;
+  overflow-y: auto;
+  background: var(--color-sidebar);
+  border-right: 1px solid var(--color-border);
+}
+
+.doc-picker__heading {
+  padding: 2px 4px 0;
+  font-size: 15px;
+  font-weight: 650;
+  color: var(--color-neutral-900);
+}
+
+.doc-picker .doc-library__controls {
+  flex-wrap: wrap;
+}
+
+.doc-picker .doc-library__controls .ant-input-affix-wrapper {
+  flex-basis: 100%;
+}
+
+.doc-picker .doc-library__controls .ant-btn-primary {
+  width: 100%;
+}
+
+.doc-picker .doc-library__list {
+  border-color: transparent;
+  background: transparent;
+}
+
+.doc-picker .doc-library__list li + li {
+  border-top: none;
+}
+
+.doc-picker .doc-library__item {
+  border-radius: var(--radius-md);
+  min-height: 40px;
+  padding: 8px 10px;
+}
+
+.doc-picker .doc-library__item--active {
+  background: #e9e4da;
+}
+
+.doc-picker-drawer .doc-library__controls {
+  flex-wrap: wrap;
+}
+
+.doc-picker-drawer .doc-library__controls .ant-input-affix-wrapper {
+  flex-basis: 100%;
+}
+
+.doc-picker-drawer .doc-library__controls .ant-btn-primary {
+  width: 100%;
+}
+
+.doc-library-toggle {
+  display: none;
+  flex-shrink: 0;
+}
+
+/* ── Editor workspace ── */
+.doc-workspace {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-bg);
+}
+
+.doc-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 48px;
+  padding: 0 14px;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+  flex-shrink: 0;
+}
+
+.doc-header__left {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
+.doc-breadcrumb {
+  min-width: 0;
+  font-size: 13px;
+}
+
+.doc-breadcrumb ol {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  min-width: 0;
+}
+
+.doc-breadcrumb li {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.doc-breadcrumb .ant-breadcrumb-link {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-crumb-link {
+  padding: 0;
+  background: transparent;
+  color: var(--color-neutral-500);
+  font-size: 13px;
+  border-radius: 4px;
+}
+
+.doc-crumb-link:hover {
+  color: var(--color-neutral-900);
+}
+
+.doc-header__right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.doc-header__collaborators {
+  display: flex;
+  align-items: center;
+}
+
+.doc-header__avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 500;
+  color: #fff;
+  border: 2px solid var(--color-surface);
+}
+
+/* ── Formatting toolbar ── */
+.doc-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 40px;
+  padding: 4px 12px;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+  flex-shrink: 0;
+  overflow-x: auto;
+}
+
+.doc-toolbar__btn {
+  color: var(--color-neutral-700) !important;
+  width: 30px !important;
+  height: 30px !important;
+  padding: 0 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  border-radius: var(--radius-md) !important;
+}
+
+.doc-toolbar__btn:hover {
+  background: var(--color-neutral-100) !important;
+  color: var(--color-neutral-900) !important;
+}
+
+.doc-toolbar__divider {
+  width: 1px;
+  height: 18px;
+  background: var(--color-border);
+  margin: 0 6px;
+  flex-shrink: 0;
+}
+
+/* ── Paper ── */
+.doc-editor-container {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: clamp(14px, 3vw, 28px);
+  display: flex;
+  justify-content: center;
+  background: var(--color-neutral-100);
+}
+
+.doc-editor-paper {
+  width: 100%;
+  max-width: 780px;
+  min-height: 100%;
+  background: #ffffff;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  box-shadow: var(--shadow-xs);
+}
+
+.doc-editor-content {
+  min-height: 960px;
+  padding: clamp(32px, 7vw, 72px);
+  outline: none;
+  font-size: 15px;
+  line-height: 1.75;
+  color: var(--color-neutral-900);
+  font-family: var(--font-sans);
+}
+
+.doc-editor-content:focus-visible {
+  outline: 2px solid var(--color-brand-600);
+  outline-offset: -2px;
+  border-radius: 4px;
+}
+
+.doc-editor-content:empty:before {
+  content: 'Start typing your document...';
+  color: var(--color-neutral-400);
+  pointer-events: none;
+}
+
+.doc-editor-content h1 {
+  font-size: 24px;
+  font-weight: 600;
+  margin: 24px 0 8px 0;
+}
+
+.doc-editor-content h2 {
+  font-size: 18px;
+  font-weight: 600;
+  margin: 20px 0 6px 0;
+}
+
+.doc-editor-content p {
+  margin: 0 0 8px 0;
+}
+
+.doc-editor-content ul,
+.doc-editor-content ol {
+  margin: 0 0 8px 0;
+  padding-left: 24px;
+}
+
+@media (max-width: 1100px) {
+  .doc-picker {
+    display: none;
+  }
+
+  .doc-library-toggle {
+    display: inline-flex;
+  }
+}
+
+@media (max-width: 520px) {
+  .doc-header {
+    gap: 6px;
+    padding: 0 8px;
+  }
+
+  .doc-header__right {
+    gap: 6px;
+  }
+
+  .doc-breadcrumb li:not(:last-child),
+  .doc-header__collaborators {
+    display: none;
+  }
+
+  .doc-header .status-badge {
+    padding: 4px 8px;
+  }
+
+  .doc-editor-content {
+    padding: 28px 22px;
+  }
+}

@@ -9,7 +9,11 @@
 //! `serde_json::to_value` at the call site.
 
 use async_trait::async_trait;
-use lapin::{Channel, Connection, ConnectionProperties, options::BasicPublishOptions, BasicProperties};
+use lapin::{
+    options::{BasicPublishOptions, ConfirmSelectOptions},
+    publisher_confirm::Confirmation,
+    BasicProperties, Channel, Connection, ConnectionProperties,
+};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 use ed_contracts::EventMessage;
@@ -42,6 +46,7 @@ impl RabbitEventBus {
         let conn = Connection::connect(url, ConnectionProperties::default()).await?;
         let channel = conn.create_channel().await?;
         topology.declare(&channel).await?;
+        channel.confirm_select(ConfirmSelectOptions::default()).await?;
         Ok(Self { conn: Arc::new(Mutex::new(conn)), channel, topology })
     }
 
@@ -84,40 +89,16 @@ impl IEventBus for RabbitEventBus {
             )
             .await?
             .await?;
-        if confirm.is_nack() { return Err(BrokerError::NotConnected); }
-        Ok(())
+        match confirm {
+            Confirmation::Ack(None) => Ok(()),
+            Confirmation::Ack(Some(returned)) | Confirmation::Nack(Some(returned)) => {
+                Err(BrokerError::Unroutable {
+                    topic: topic.to_string(),
+                    reason: returned.reply_text.to_string(),
+                })
+            }
+            Confirmation::Nack(None) | Confirmation::NotRequested => Err(BrokerError::NotConnected),
+        }
     }
     fn channel(&self) -> Channel { self.channel.clone() }
-}
-
-impl RabbitEventBus {
-    /// Issue #214: install a `basic.return` handler so unroutable
-    /// messages (mandatory publish with no matching queue binding)
-    /// are at least logged instead of silently dropped.
-    pub async fn install_basic_return_handler(&self) -> Result<(), BrokerError> {
-        use futures_util::StreamExt;
-        let mut consumer = self.channel.basic_consume(
-            "ed.basic.return",
-            "ed-basic-return",
-            lapin::options::BasicConsumeOptions { no_ack: true, ..Default::default() },
-            lapin::types::FieldTable::default(),
-        ).await?;
-        tokio::spawn(async move {
-            while let Some(d) = consumer.next().await {
-                if let Ok(delivery) = d {
-                    let routing = delivery.routing_key.as_str().to_string();
-                    // `reply_text` lives on `BasicReturnMessage`, not
-                    // on `Delivery` itself; we don't get it from a
-                    // basic.return consumer, so log only routing + body.
-                    let body = String::from_utf8_lossy(&delivery.data);
-                    tracing::error!(
-                        routing_key = %routing,
-                        body = %body,
-                        "unroutable AMQP message returned by broker (#214)"
-                    );
-                }
-            }
-        });
-        Ok(())
-    }
 }

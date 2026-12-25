@@ -11,8 +11,8 @@ export interface TextOp {
 export interface DocInfo {
   id: string;
   title: string;
-  created_at: string;
-  client_count: number;
+  created_at?: string;
+  client_count?: number;
 }
 
 export interface DocContent {
@@ -31,9 +31,10 @@ export interface ClientInfo {
 export interface RoomInfo {
   id: string;
   name: string;
-  created_at: string;
-  client_count: number;
+  created_at?: string;
+  client_count?: number;
   latex_source?: string | null;
+  commits?: import('./store/latexStore').CommitEntry[];
 }
 
 export interface DrawElement {

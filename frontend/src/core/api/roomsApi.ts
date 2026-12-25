@@ -1,31 +1,20 @@
-import { RoomInfo } from '../../types';
+import type { RoomInfo } from '../../types';
+import { requestJson } from './request';
+import type { CommitEntry } from '../../store/latexStore';
 
-const BASE = '/api';
+export { ApiError } from './request';
 
-export class ApiError extends Error {
-  status: number;
-
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-    this.name = 'ApiError';
-  }
-}
-
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json' },
-    ...init,
-  });
-  if (!res.ok) {
-    const body = await res.text().catch(() => res.statusText);
-    throw new ApiError(res.status, body);
-  }
-  return res.json() as Promise<T>;
-}
+const BASE = '/api/v1/room-service/api/rooms';
 
 export const roomsApi = {
-  list: () => request<RoomInfo[]>('/rooms'),
-  get: (id: string) => request<RoomInfo>(`/rooms/${id}`),
-  create: (name: string) => request<RoomInfo>('/rooms', { method: 'POST', body: JSON.stringify({ name }) }),
+  list: () => requestJson<RoomInfo[]>(BASE),
+  get: (id: string) => requestJson<RoomInfo>(`${BASE}/${encodeURIComponent(id)}`),
+  create: (name: string, createdBy: string) => requestJson<RoomInfo>(BASE, {
+    method: 'POST',
+    body: JSON.stringify({ name, created_by: createdBy }),
+  }),
+  commit: (roomId: string, commit: CommitEntry) => requestJson<RoomInfo>(`${BASE}/${encodeURIComponent(roomId)}/commits`, {
+    method: 'POST',
+    body: JSON.stringify(commit),
+  }),
 };

@@ -124,14 +124,14 @@ impl RefreshTokenStore {
     }
 }
 
-fn sha256_hex(s: &str) -> String {
+pub(super) fn sha256_hex(s: &str) -> String {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
     h.update(s.as_bytes());
     hex::encode(h.finalize())
 }
 
-fn random_token() -> String {
+pub(super) fn random_token() -> String {
     use rand::RngCore;
     use base64::Engine;
     let mut buf = [0u8; 32];

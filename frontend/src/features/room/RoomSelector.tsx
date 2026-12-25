@@ -6,7 +6,7 @@ import { useRoomList } from './useRoomList';
 import { CreateRoomForm } from './CreateRoomForm';
 import { RoomList } from './RoomList';
 import { RoomInfo } from '../../types';
-import './RoomSelector.css';
+import '../../styles/room-selector.css';
 
 const { Title, Text } = Typography;
 
@@ -37,50 +37,50 @@ export function RoomSelector() {
 
   return (
     <div className="rs-shell">
-      <Card className="rs-card" bordered={false}>
-        <header className="rs-hero">
-          <div className="rs-logo" aria-hidden>✏️</div>
-          <Title level={2} className="rs-title">
-            Collaborative Whiteboard
-          </Title>
-          <Text type="secondary">Welcome, <strong>{clientName}</strong></Text>
+      <div className="rs-inner">
+        <header className="rs-heading">
+          <Title level={2} className="rs-title">Whiteboard</Title>
+          <Text type="secondary">
+            Create a room or join an active one to draw together. Signed in as <strong>{clientName}</strong>.
+          </Text>
         </header>
 
-        <div className="rs-body">
-          <section>
-            <Text className="rs-section-label">Create a room</Text>
-            <CreateRoomForm createRoom={createRoom} onCreated={handleJoin} />
-          </section>
+        <Card className="rs-card" variant="borderless">
+          <div className="rs-body">
+            <section className="rs-section">
+              <Text className="rs-section-label">Create a room</Text>
+              <CreateRoomForm createRoom={createRoom} onCreated={handleJoin} />
+            </section>
 
-          <section>
-            <Text className="rs-section-label">Join by ID</Text>
-            <Space.Compact style={{ width: '100%' }}>
-              <Input
-                prefix={<EnterOutlined />}
-                placeholder="Paste room ID…"
-                value={joinId}
-                onChange={(e) => setJoinId(e.target.value)}
-                onPressEnter={handleJoinById}
-              />
-              <Button onClick={handleJoinById} loading={joining}>
-                Join
-              </Button>
-            </Space.Compact>
-          </section>
+            <section className="rs-section">
+              <Text className="rs-section-label">Join by ID</Text>
+              <Space.Compact style={{ width: '100%' }}>
+                <Input
+                  aria-label="Room ID"
+                  prefix={<EnterOutlined />}
+                  placeholder="Paste room ID…"
+                  value={joinId}
+                  onChange={(e) => setJoinId(e.target.value)}
+                  onPressEnter={handleJoinById}
+                />
+                <Button onClick={handleJoinById} loading={joining}>
+                  Join
+                </Button>
+              </Space.Compact>
+            </section>
 
-          <Divider plain style={{ margin: '8px 0', fontSize: 12, color: '#9ca3af' }}>
-            active rooms
-          </Divider>
+            <Divider plain className="rs-divider">Active rooms</Divider>
 
-          <RoomList
-            rooms={rooms}
-            loading={loading}
-            error={error}
-            onJoin={handleJoin}
-            onRefresh={refresh}
-          />
-        </div>
-      </Card>
+            <RoomList
+              rooms={rooms}
+              loading={loading}
+              error={error}
+              onJoin={handleJoin}
+              onRefresh={refresh}
+            />
+          </div>
+        </Card>
+      </div>
     </div>
   );
 }

@@ -31,3 +31,4 @@ anyhow = { workspace = true }
 zip = { workspace = true }
 deadpool-redis = { workspace = true }
 sqlx = { workspace = true }
+tempfile = "3"

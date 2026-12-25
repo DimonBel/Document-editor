@@ -14,7 +14,6 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use redis::AsyncCommands;
 use sha2::{Digest, Sha256};
 
 use crate::error::ProblemDetails;
@@ -33,7 +32,7 @@ const RATE_REALTIME:&str = "realtime";  // 30 req / 60 sec
 const RATE_WS:      &str = "ws";        // 60 req / 60 sec
 
 fn rate_for_path(path: &str, method: &axum::http::Method) -> Option<(u32, u32, &'static str)> {
-    if path.starts_with("/auth/") {
+    if matches!(path, "/auth/login" | "/auth/register" | "/auth/refresh" | "/auth/internal") {
         return Some((10, 60, RATE_AUTH));
     }
     if path.starts_with("/api/realtime/") {
@@ -88,17 +87,20 @@ pub async fn rate_limit_middleware(
     let bucket_key = format!("rl:{kind}:{key}");
     let now_ms = chrono::Utc::now().timestamp_millis() as i64;
     let capacity_i = capacity as i64;
-    let refill_per_sec_i = refill_per_sec as i64;
+    let refill_per_second = if kind == RATE_AUTH {
+        capacity as f64 / refill_per_sec as f64
+    } else {
+        refill_per_sec as f64
+    };
     let result: Result<i64, _> = redis::Script::new(
         r#"
             local bucket = tonumber(redis.call('GET', KEYS[1]) or ARGV[1])
             local last   = tonumber(redis.call('GET', KEYS[2]) or ARGV[2])
             local now    = tonumber(ARGV[2])
             local delta  = math.max(0, now - last)
-            local refill = math.floor(delta * ARGV[3] / 1000)
+            local refill = delta * ARGV[3] / 1000
             bucket = math.min(ARGV[1], bucket + refill)
-            if bucket <= 0 then
-              redis.call('SET', KEYS[2], now, 'EX', ARGV[4])
+            if bucket < 1 then
               return 0
             end
             bucket = bucket - 1
@@ -111,7 +113,7 @@ pub async fn rate_limit_middleware(
     .key(format!("{bucket_key}:ts"))
     .arg(capacity_i)
     .arg(now_ms)
-    .arg(refill_per_sec_i)
+    .arg(refill_per_second)
     .arg(60_i64)
     .invoke_async(&mut *match state.redis.get().await {
         Ok(c) => c,

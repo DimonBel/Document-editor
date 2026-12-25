@@ -10,7 +10,7 @@ import {
 import { useCanvasStore } from '../../store/canvasStore';
 import { KEYBOARD_MAP } from '../canvas/tools/registry';
 import { ToolType } from '../../types';
-import './Toolbar.css';
+import '../../styles/toolbar.css';
 
 const TOOLS: { key: ToolType; label: string; shortcut: string; icon: React.ReactNode }[] = [
   { key: 'freehand', label: 'Freehand', shortcut: 'F', icon: <EditOutlined /> },
@@ -49,6 +49,7 @@ export function Toolbar() {
               className={`toolbar__btn${activeTool === key ? ' toolbar__btn--active' : ''}`}
               icon={icon}
               onClick={() => setActiveTool(key)}
+              aria-label={`${label} (${shortcut})`}
               aria-pressed={activeTool === key}
             />
           </Tooltip>

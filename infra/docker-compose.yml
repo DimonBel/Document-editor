@@ -68,7 +68,7 @@ services:
     healthcheck:
       test: ["CMD", "mongosh", "--quiet", "--eval", "db.runCommand({ping:1}).ok"]
       interval: 5s
-      timeout: 3s
+      timeout: 10s
       retries: 20
     logging: *default-logging
     networks: [ednet]
@@ -98,25 +98,23 @@ services:
   rabbit:
     image: rabbitmq:3.13-management-alpine
     container_name: ed-rabbit
+    hostname: rabbit
     restart: unless-stopped
     # Issue #230: bind management UI to loopback only.
     ports: ["127.0.0.1:15672:15672"]
     environment:
       RABBITMQ_VHOST: /
     volumes:
+      - rabbit_state:/var/lib/rabbitmq
       - ./docker/rabbit/definitions.json:/etc/rabbitmq/definitions.json:ro
       - ./docker/rabbit/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
-    # Issue #229: rabbitmq writes to /var/lib/rabbitmq and
-    # /var/log/rabbitmq at runtime; keeping the rootfs read-only
-    # while exposing those via tmpfs lets the broker boot.
     tmpfs:
-      - /var/lib/rabbitmq
-      - /var/log/rabbitmq
       - /tmp
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "check_port_listener", "5672"]
+      test: ["CMD", "su-exec", "rabbitmq", "rabbitmq-diagnostics", "check_port_listener", "5672"]
       interval: 10s
-      timeout: 5s
+      timeout: 15s
+      start_period: 30s
       retries: 20
     logging: *default-logging
     networks: [ednet]
@@ -136,8 +134,9 @@ services:
       HOST: 0.0.0.0
       PORT: 8080
       SERVICE_NAME: room-service
+      INTERNAL_SERVICE_TOKEN_SECRET: &internal-service-token-secret ${INTERNAL_SERVICE_TOKEN_SECRET:-local-development-secret-change-me-32-bytes}
       DATABASE_URL: postgres://${POSTGRES_USERNAME:-ed}:${POSTGRES_PASSWORD:-ed}@postgres:5432/ed
-      MONGO_URL: mongodb://${MONGO_USERNAME:-ed}:${MONGO_PASSWORD:-ed}@mongo:27017/ed
+      MONGO_URL: mongodb://${MONGO_USERNAME:-ed}:${MONGO_PASSWORD:-ed}@mongo:27017/ed?authSource=admin
       REDIS_URL: redis://:${REDIS_PASSWORD:-ed}@redis:6379
       RABBITMQ_URL: amqp://room-service:${RABBIT_ROOM_PASSWORD:-ed}@rabbit:5672/%2f
       RUST_LOG: info,room_service=debug,tower_http=info
@@ -172,8 +171,9 @@ services:
       HOST: 0.0.0.0
       PORT: 8080
       SERVICE_NAME: doc-service
+      INTERNAL_SERVICE_TOKEN_SECRET: *internal-service-token-secret
       DATABASE_URL: postgres://${POSTGRES_USERNAME:-ed}:${POSTGRES_PASSWORD:-ed}@postgres:5432/ed
-      MONGO_URL: mongodb://${MONGO_USERNAME:-ed}:${MONGO_PASSWORD:-ed}@mongo:27017/ed
+      MONGO_URL: mongodb://${MONGO_USERNAME:-ed}:${MONGO_PASSWORD:-ed}@mongo:27017/ed?authSource=admin
       REDIS_URL: redis://:${REDIS_PASSWORD:-ed}@redis:6379
       RABBITMQ_URL: amqp://doc-service:${RABBIT_DOC_PASSWORD:-ed}@rabbit:5672/%2f
       RUST_LOG: info,doc_service=debug,tower_http=info
@@ -208,8 +208,9 @@ services:
       HOST: 0.0.0.0
       PORT: 8080
       SERVICE_NAME: latex-service
+      INTERNAL_SERVICE_TOKEN_SECRET: *internal-service-token-secret
       DATABASE_URL: postgres://${POSTGRES_USERNAME:-ed}:${POSTGRES_PASSWORD:-ed}@postgres:5432/ed
-      MONGO_URL: mongodb://${MONGO_USERNAME:-ed}:${MONGO_PASSWORD:-ed}@mongo:27017/ed
+      MONGO_URL: mongodb://${MONGO_USERNAME:-ed}:${MONGO_PASSWORD:-ed}@mongo:27017/ed?authSource=admin
       REDIS_URL: redis://:${REDIS_PASSWORD:-ed}@redis:6379
       RABBITMQ_URL: amqp://latex-service:${RABBIT_LATEX_PASSWORD:-ed}@rabbit:5672/%2f
       LATEX_ARTEFACTS_DIR: /var/lib/latex
@@ -233,6 +234,32 @@ services:
     networks: [ednet]
     security_opt: [no-new-privileges:true]
 
+  identity-service:
+    build:
+      context: ..
+      dockerfile: infra/docker/Dockerfile.rust-service
+      args: { SERVICE: identity-service }
+    image: ed/identity-service:latest
+    container_name: ed-identity-service
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USERNAME:-ed}:${POSTGRES_PASSWORD:-ed}@postgres:5432/ed
+      INTERNAL_SERVICE_TOKEN_SECRET: *internal-service-token-secret
+      RUST_LOG: info,identity_service=debug
+    depends_on:
+      postgres: { condition: service_healthy }
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    logging: *default-logging
+    networks: [ednet]
+    security_opt: [no-new-privileges:true]
+
   # ─────── Rust gateway (reverse-proxy + auth + WS proxy) ───────
   gateway:
     build:
@@ -247,28 +274,30 @@ services:
       GATEWAY_HOST: 0.0.0.0
       GATEWAY_PORT: 8080
       SERVICE_NAME: gateway
+      EDITOR_ORIGIN: ${EDITOR_ORIGIN:-http://localhost:5173}
+      IDENTITY_SERVICE_URL: http://identity-service:8080
+      INTERNAL_SERVICE_TOKEN_SECRET: *internal-service-token-secret
       DATABASE_URL: postgres://${POSTGRES_USERNAME:-ed}:${POSTGRES_PASSWORD:-ed}@postgres:5432/ed
-      MONGO_URL: mongodb://${MONGO_USERNAME:-ed}:${MONGO_PASSWORD:-ed}@mongo:27017/ed
+      MONGO_URL: mongodb://${MONGO_USERNAME:-ed}:${MONGO_PASSWORD:-ed}@mongo:27017/ed?authSource=admin
       REDIS_URL: redis://:${REDIS_PASSWORD:-ed}@redis:6379
       RABBITMQ_URL: amqp://gateway:${RABBIT_GATEWAY_PASSWORD:-ed}@rabbit:5672/%2f
       JWT_ISSUER: ed-gateway
       JWT_AUDIENCE: ed-services
       JWKS_URL: http://gateway:8080/.well-known/jwks.json
-      # Local-only secret; replace it for any shared or production deployment.
-      INTERNAL_SERVICE_TOKEN_SECRET: ${INTERNAL_SERVICE_TOKEN_SECRET:-local-development-secret-change-me-32-bytes}
       RUST_LOG: info,gateway=debug,tower_http=info
-    ports: ["8080:8080"]
+    ports: ["127.0.0.1:8080:8080"]
     depends_on:
       rabbit:       { condition: service_healthy }
       room-service: { condition: service_healthy }
       doc-service:  { condition: service_healthy }
       latex-service: { condition: service_healthy }
+      identity-service: { condition: service_healthy }
     read_only: true
     tmpfs:
       - /tmp
       - /var/tmp
       # Issue #212: persist the gateway's RSA keypair across restarts.
-      - /var/lib/ed/gateway
+      - /var/lib/ed/gateway:uid=10001,mode=0700
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
       interval: 10s
@@ -285,7 +314,7 @@ services:
     image: ed/frontend:latest
     container_name: ed-frontend
     restart: unless-stopped
-    ports: ["5173:80"]
+    ports: ["127.0.0.1:${EDITOR_PORT:-5173}:80"]
     depends_on:
       gateway: { condition: service_healthy }
     read_only: true
@@ -294,8 +323,8 @@ services:
     tmpfs:
       - /tmp
       - /var/tmp
-      - /var/cache/nginx
-      - /var/run
+      - /var/cache/nginx:uid=101,gid=101
+      - /var/run:uid=101,gid=101
     logging: *default-logging
     networks: [ednet]
     security_opt: [no-new-privileges:true]
@@ -304,6 +333,7 @@ volumes:
   pg: {}
   mongo: {}
   redis: {}
+  rabbit_state: {}
   latex_artefacts: {}
 
 networks:
