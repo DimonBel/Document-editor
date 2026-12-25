@@ -1,7 +1,7 @@
 import { Avatar, Tooltip } from 'antd';
 import { useCollabStore } from '../../store/collabStore';
 import { useRoomStore } from '../../store/roomStore';
-import './UsersList.css';
+import '../../styles/users-list.css';
 
 const PALETTE = [
   '#3b82f6', '#ef4444', '#10b981', '#f59e0b',

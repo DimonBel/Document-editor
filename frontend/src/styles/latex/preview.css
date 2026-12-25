@@ -1,0 +1,86 @@
+/* ── Preview panel ── */
+.ltx-iframe {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  border: none;
+  background: #ffffff;
+}
+
+/* ── Empty state ── */
+.ltx-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  color: var(--color-neutral-500);
+  background: var(--color-neutral-50);
+  font-size: 13px;
+  text-align: center;
+}
+.ltx-empty__icon {
+  font-size: 26px;
+  color: var(--color-neutral-400);
+  margin-bottom: 2px;
+}
+.ltx-empty p { margin: 0; }
+.ltx-empty__sub {
+  margin-top: 2px !important;
+  font-size: 12px;
+  color: var(--color-neutral-400);
+}
+.ltx-empty kbd {
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-neutral-700);
+  font-size: 11px;
+  font-family: var(--font-mono);
+}
+.ltx-empty code {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--color-neutral-100);
+  color: var(--color-brand-700);
+  font-size: 12px;
+}
+
+/* ── Error panel ── */
+.ltx-error {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--color-surface);
+}
+.ltx-error__bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  background: #fdf2f0;
+  border-bottom: 1px solid #f0d3cd;
+  color: #b42318;
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.ltx-error__bar .ant-btn {
+  margin-left: auto;
+}
+.ltx-error__log {
+  flex: 1;
+  margin: 0;
+  padding: 14px 16px;
+  overflow: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--color-neutral-800);
+  white-space: pre-wrap;
+  word-break: break-word;
+}

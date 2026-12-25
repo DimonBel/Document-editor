@@ -5,6 +5,9 @@ target/
 .issues/
 docs/
 tools/
+infra/data/
+**/.env
+**/.env.*
 
 # Frontend dependencies/build output are rebuilt inside its own image.
 frontend/node_modules/

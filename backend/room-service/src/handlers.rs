@@ -30,8 +30,20 @@ pub struct RoomDoc {
     pub name: String,
     pub created_by: String,
     pub latex_source: Option<String>,
+    #[serde(default)]
+    pub commits: Vec<LatexCommit>,
     pub snapshot_seq: i64,
     pub audit: AuditFields,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LatexCommit {
+    pub id: String,
+    pub author: String,
+    pub timestamp: i64,
+    #[serde(rename = "latexContent")]
+    pub latex_content: String,
+    #[serde(rename = "annotationCount")]
+    pub annotation_count: i64,
 }
 impl CollectionName for RoomDoc {
     const COLLECTION: &'static str = "rooms";
@@ -57,6 +69,10 @@ pub struct RoomOut {
     pub name: String,
     pub created_by: Uuid,
     pub version: u64,
+    #[serde(default)]
+    pub latex_source: Option<String>,
+    #[serde(default)]
+    pub commits: Vec<LatexCommit>,
 }
 
 impl From<&RoomDoc> for RoomOut {
@@ -66,6 +82,8 @@ impl From<&RoomDoc> for RoomOut {
             name: d.name.clone(),
             created_by: Uuid::parse_str(&d.created_by).unwrap_or_else(|_| Uuid::nil()),
             version: d.snapshot_seq as u64,
+            latex_source: d.latex_source.clone(),
+            commits: d.commits.clone(),
         }
     }
 }
@@ -104,6 +122,7 @@ pub async fn create_room(
         name: domain.name.clone(),
         created_by: body.created_by.to_string(),
         latex_source: None,
+        commits: Vec::new(),
         snapshot_seq: domain.audit.entity.version as i64,
         audit: AuditFields::new(),
     };
@@ -114,6 +133,28 @@ pub async fn create_room(
         .map_err(|e| AppError::Internal(format!("mongo: {e}")))?;
     let _ = state.cache.delete("rooms:list").await;
     Ok((StatusCode::CREATED, Json(RoomOut::from(&doc))))
+}
+
+pub async fn commit_latex(
+    State(state): State<RoomAppState>,
+    Path(id): Path<Uuid>,
+    Json(commit): Json<LatexCommit>,
+) -> Result<Json<RoomOut>, AppError> {
+    if commit.id.is_empty() || commit.id.len() > 128 || commit.author.len() > 256
+        || commit.latex_content.len() > 1_048_576 || commit.annotation_count < 0 {
+        return Err(AppError::Validation("invalid commit".into()));
+    }
+    let value = bson::to_bson(&commit)
+        .map_err(|e| AppError::Internal(format!("commit serialization: {e}")))?;
+    state.repo.collection().update_one(
+        bson::doc! { "_id": id.to_string(), "commits.id": { "$ne": &commit.id } },
+        bson::doc! { "$set": { "latex_source": &commit.latex_content }, "$push": { "commits": value }, "$inc": { "snapshot_seq": 1 } },
+    ).await.map_err(|e| AppError::Internal(format!("mongo: {e}")))?;
+    let doc = state.repo.collection().find_one(bson::doc! { "_id": id.to_string() })
+        .await.map_err(|e| AppError::Internal(format!("mongo: {e}")))?
+        .ok_or(AppError::NotFound)?;
+    let _ = state.cache.delete("rooms:list").await;
+    Ok(Json(RoomOut::from(&doc)))
 }
 
 pub async fn get_room(

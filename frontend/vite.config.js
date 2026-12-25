@@ -18,6 +18,7 @@ export default defineConfig({
     host: '0.0.0.0',
     proxy: {
       '/api':   { target: gatewayBase, changeOrigin: true },
+      '/auth':  { target: gatewayBase, changeOrigin: true },
       // nosemgrep: javascript.lang.security.detect-insecure-websocket
       '/ws':    { target: gatewayWs, ws: true, changeOrigin: true },
       '/api/cms': { target: 'http://cms:1337',  changeOrigin: true, rewrite: p => p.replace(/^\/api\/cms/, '/api') },

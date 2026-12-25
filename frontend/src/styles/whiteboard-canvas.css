@@ -1,0 +1,11 @@
+@import './tokens.css';
+
+.canvas-root {
+  position: absolute;
+  inset: 0;
+  background: var(--color-canvas);
+  background-image: radial-gradient(circle, var(--color-canvas-dots) 1px, transparent 1px);
+  background-size: 24px 24px;
+  touch-action: none;
+  overflow: hidden;
+}

@@ -19,7 +19,7 @@ use std::sync::Arc;
 use tower_http::trace::TraceLayer;
 
 use crate::config::Config;
-use crate::handlers::{create_room, delete_room, get_room, list_rooms, RoomAppState};
+use crate::handlers::{commit_latex, create_room, delete_room, get_room, list_rooms, RoomAppState};
 use crate::ws::ws_handler;
 
 pub async fn run() -> anyhow::Result<()> {
@@ -47,9 +47,6 @@ pub async fn run() -> anyhow::Result<()> {
         ed_messaging_rabbitmq::Topology::default(),
     )
     .await?;
-    if let Err(e) = event_bus.install_basic_return_handler().await {
-        tracing::warn!(error = %e, "basic-return handler install failed (#214)");
-    }
     let event_bus = Arc::new(event_bus) as Arc<dyn IEventBus>;
     let relay = Arc::new(OutboxRelayService {
         store: Arc::clone(&outbox) as Arc<dyn ed_persistence_postgres::OutboxStore>,
@@ -92,8 +89,9 @@ pub async fn run() -> anyhow::Result<()> {
     let router = Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/api/rooms", get(list_rooms).post(create_room))
-        .route("/api/rooms/{id}", get(get_room).delete(delete_room))
-        .route("/api/v1/room-service/ws/room/{id}", get(ws_handler))
+        .route("/api/rooms/:id", get(get_room).delete(delete_room))
+        .route("/api/rooms/:id/commits", axum::routing::post(commit_latex))
+        .route("/api/v1/room-service/ws/room/:id", get(ws_handler))
         .with_state(room_state)
         .layer(axum::middleware::from_fn_with_state(verifier.clone(), crate::auth::require_internal_auth))
         .layer(TraceLayer::new_for_http());

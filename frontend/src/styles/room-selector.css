@@ -1,0 +1,65 @@
+@import './tokens.css';
+
+.rs-shell {
+  height: 100%;
+  overflow-y: auto;
+  background: var(--color-bg);
+}
+
+.rs-inner {
+  width: 100%;
+  max-width: 680px;
+  margin: 0 auto;
+  padding: clamp(20px, 4vw, 40px) clamp(16px, 4vw, 32px) 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.rs-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rs-title.ant-typography {
+  margin: 0;
+  font-size: clamp(22px, 3vw, 28px);
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--color-neutral-900);
+}
+
+.rs-card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+
+.rs-card .ant-card-body {
+  padding: clamp(16px, 3vw, 24px);
+}
+
+.rs-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.rs-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rs-section-label.ant-typography {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-neutral-600);
+}
+
+.rs-divider.ant-divider {
+  margin: 2px 0;
+  font-size: 12px;
+  color: var(--color-neutral-400);
+}

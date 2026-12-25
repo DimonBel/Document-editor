@@ -2,15 +2,14 @@
 
 A real-time collaborative document-editing platform. The legacy app was a
 single Rust binary; the codebase has been refactored into a service-oriented
-architecture with reusable Rust crates, three thin Rust services, a Rust
+architecture with reusable Rust crates, four Rust services, a Rust
 gateway, and a Docker-first local stack. Everything from the SPA to the
 last backing service is Rust.
 
 > **TL;DR** -- `docker compose -f infra/docker-compose.yml up` brings up the
 > whole stack. Frontend on http://localhost:5173, gateway on
 > http://localhost:8080, RabbitMQ management UI on http://localhost:15672
-> (bind to 127.0.0.1 by default; use `room-service` / `ed` etc. for service
-> accounts, see `infra/docker/rabbit/definitions.json`).
+> (local management login `ed` / `ed`).
 
 ---
 
@@ -20,7 +19,7 @@ last backing service is Rust.
                                   ┌─────────────────────────────┐
                                   │  frontend (nginx + Vite SPA)│
                                   └──────────────┬──────────────┘
-                                                 │ /api, /ws
+                                                 │ /auth, /api, /ws
                                                  ▼
                                   ┌─────────────────────────────┐
                                   │  gateway       (Rust · axum)│
@@ -47,10 +46,10 @@ last backing service is Rust.
 ```
 
 - **`packages/`** -- 9 reusable Rust crates (the "DULL" services).
-- **`backend/`** -- 3 thin Rust binaries that compose packages.
+- **`backend/`** -- room, document, LaTeX, and identity services.
 - **`gateway/`** -- Rust (axum): auth issuer, reverse-proxy, WS proxy, rate-limit, idempotency, SSE fanout.
 - **`infra/`** -- docker-compose, Dockerfiles, RabbitMQ topology, `.env`.
-- **`frontend/`** -- unchanged (proxies `/api` & `/ws` to the gateway).
+- **`frontend/`** -- account and editor UI, with same-origin requests to the gateway.
 
 The detailed design lives in **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)**.
 
@@ -72,10 +71,11 @@ Document-editor/
 │   ├── persistence-postgres/   # ed-...          -- sqlx + outbox + RowStamp
 │   ├── persistence-mongo/      # ed-...          -- MongoDB conventions
 │   └── messaging-rabbitmq/     # ed-...          -- lapin + OutboxRelay
-├── backend/                    # 3 Rust services
+├── backend/                    # 4 Rust services
 │   ├── room-service/           # whiteboards + WS
 │   ├── doc-service/            # documents + WS (CRDT)
-│   └── latex-service/          # pdflatex + DOCX
+│   ├── latex-service/          # pdflatex + DOCX
+│   └── identity-service/       # email/password accounts and PostgreSQL migrations
 ├── gateway/                    # Rust API gateway (axum)
 │   ├── src/{config,error,state,security,auth,proxy,ws,
 │   │       middleware,realtime,health,app}.rs
@@ -84,7 +84,7 @@ Document-editor/
 │   ├── docker-compose.yml      # the full local stack
 │   ├── docker/Dockerfile.rust-service  # shared for all Rust services + gateway
 │   └── docker/rabbit/{definitions.json,rabbitmq.conf}
-├── frontend/                   # Vite + React (unchanged)
+├── frontend/                   # Vite + React
 ├── docs/
 │   ├── ARCHITECTURE.md
 │   └── refactor/done/          # per-issue tracking records
@@ -105,27 +105,39 @@ git clone https://github.com/DimonBel/Document-editor
 cd Document-editor
 
 # 2. Build and bring up the whole stack
-docker compose up -d --build
+docker compose -f infra/docker-compose.yml up -d --build --wait
 
 # 3. Tail logs
-docker compose logs -f
+docker compose -f infra/docker-compose.yml logs -f
 
 # 4. Verify
 curl http://localhost:8080/healthz                                  # gateway
-curl http://localhost:15672  -u guest:guest                        # RabbitMQ UI
-xdg-open http://localhost:5173                                      # SPA
+curl -u ed:ed http://localhost:15672/api/overview                   # RabbitMQ API
 ```
+
+Open [Document Editor](http://localhost:5173) and select **Create account**.
+Enter an email address and a password of at least eight characters. Use the
+same details to sign in later.
+
+Identity stores accounts and Argon2id password hashes in its own PostgreSQL
+schema. The gateway manages browser sessions in Redis and exposes the
+registration and sign-in routes through the editor's origin. No mail service is
+required.
+
+To use a different browser port, set `EDITOR_PORT` and the corresponding
+`EDITOR_ORIGIN` in `infra/.env`. For example, use `EDITOR_PORT=5180` and
+`EDITOR_ORIGIN=http://127.0.0.1:5180`.
 
 To **tear down** (keep volumes):
 
 ```bash
-docker compose down
+docker compose -f infra/docker-compose.yml down
 ```
 
 To **tear down and reset data**:
 
 ```bash
-docker compose down -v
+docker compose -f infra/docker-compose.yml down -v
 ```
 
 ### What's running, and where
@@ -137,6 +149,7 @@ docker compose down -v
 | `room-service`   | 8080          | --        | Reachable via the gateway                  |
 | `doc-service`    | 8080          | --        | Reachable via the gateway                  |
 | `latex-service`  | 8080          | --        | Reachable via the gateway                  |
+| `identity-service` | 8080        | --        | Accounts and password verification for the gateway |
 | `postgres`       | 5432          | --        | Internal database (`ed / ed`)             |
 | `mongo`          | 27017         | --        | Internal database `ed`                    |
 | `redis`          | 6379          | --        | Internal cache/rate-limit                 |

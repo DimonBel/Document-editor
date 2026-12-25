@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Stage, Layer } from 'react-konva';
 import { useCanvasStore } from '../../store/canvasStore';
 import { useCollabStore } from '../../store/collabStore';
@@ -6,12 +6,9 @@ import { getTool } from './tools/registry';
 import { renderElement } from './renderElement';
 import { useDrawing } from './useDrawing';
 import { LiveCursors } from '../collaboration/LiveCursors';
-import { useWindowSize } from '../../shared/hooks/useWindowSize';
 import { Point } from '../../types';
 import Konva from 'konva';
-import './WhiteboardCanvas.css';
-
-const HEADER_HEIGHT = 56;
+import '../../styles/whiteboard-canvas.css';
 
 interface WhiteboardCanvasProps {
   addElement: (type: string, data: Record<string, unknown>) => void;
@@ -21,7 +18,18 @@ interface WhiteboardCanvasProps {
 
 export function WhiteboardCanvas({ addElement, sendCursor, sendPreview }: WhiteboardCanvasProps) {
   const stageRef = useRef<Konva.Stage | null>(null);
-  const { width, height } = useWindowSize();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const measure = () => setSize({ width: el.clientWidth, height: el.clientHeight });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   const { elements, liveElement, activeTool } = useCanvasStore();
   const { remotePreviews, cursors } = useCollabStore();
@@ -37,26 +45,28 @@ export function WhiteboardCanvas({ addElement, sendCursor, sendPreview }: Whiteb
   const remotePreviewElements = Object.values(remotePreviews);
 
   return (
-    <div className="canvas-root" style={{ cursor }}>
-      <Stage
-        ref={stageRef}
-        width={width}
-        height={height - HEADER_HEIGHT}
-        onMouseDown={onPointerDown}
-        onMouseMove={onPointerMove}
-        onMouseUp={onPointerUp}
-        onTouchStart={onPointerDown}
-        onTouchMove={onPointerMove}
-        onTouchEnd={onPointerUp}
-      >
-        <Layer>
-          {elements.map((el) => renderElement(el))}
-          {liveElement && renderElement(liveElement)}
-          {remotePreviewElements.map((el, i) => renderElement({ ...el, id: `remote_${el.id}_${i}` }))}
-        </Layer>
+    <div ref={containerRef} className="canvas-root" style={{ cursor }}>
+      {size.width > 0 && size.height > 0 && (
+        <Stage
+          ref={stageRef}
+          width={size.width}
+          height={size.height}
+          onMouseDown={onPointerDown}
+          onMouseMove={onPointerMove}
+          onMouseUp={onPointerUp}
+          onTouchStart={onPointerDown}
+          onTouchMove={onPointerMove}
+          onTouchEnd={onPointerUp}
+        >
+          <Layer>
+            {elements.map((el) => renderElement(el))}
+            {liveElement && renderElement(liveElement)}
+            {remotePreviewElements.map((el, i) => renderElement({ ...el, id: `remote_${el.id}_${i}` }))}
+          </Layer>
 
-        <LiveCursors cursors={cursors} />
-      </Stage>
+          <LiveCursors cursors={cursors} />
+        </Stage>
+      )}
     </div>
   );
 }

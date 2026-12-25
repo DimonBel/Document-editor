@@ -1,0 +1,127 @@
+@import './tokens.css';
+
+.app-shell {
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  background: var(--color-bg);
+}
+
+.app-shell__sider {
+  border-right: 1px solid var(--color-border);
+  background: var(--color-sidebar) !important;
+}
+
+.app-shell__sider .ant-layout-sider-children {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.app-nav {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: 18px 0 12px;
+  background: var(--color-sidebar);
+}
+
+.app-nav__brand {
+  padding: 0 20px 14px;
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--color-neutral-900);
+}
+
+.app-nav__menu {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  border-inline-end: none !important;
+  background: transparent !important;
+}
+
+.app-nav__account {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin: 8px 12px 0;
+  padding: 12px 8px 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.app-nav__email {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--color-neutral-500);
+}
+
+.app-shell__main {
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-bg);
+}
+
+.app-shell__content {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--color-bg);
+}
+
+.app-mobilebar {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  height: 48px;
+  padding: 0 8px;
+  flex-shrink: 0;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.app-mobilebar__brand {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-neutral-900);
+}
+
+.app-mobilebar__active {
+  margin-left: auto;
+  padding-right: 8px;
+  font-size: 12px;
+  color: var(--color-neutral-500);
+  white-space: nowrap;
+}
+
+.app-drawer .ant-drawer-body {
+  display: flex;
+  flex-direction: column;
+  padding: 0 !important;
+  background: var(--color-sidebar);
+}
+
+.app-drawer .ant-drawer-header {
+  border-bottom: 1px solid var(--color-border);
+}
+
+@media (max-width: 900px) {
+  .app-shell__sider {
+    display: none;
+  }
+
+  .app-mobilebar {
+    display: flex;
+  }
+}

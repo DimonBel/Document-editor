@@ -42,7 +42,7 @@ export function useCollaboration() {
     pendingOpsRef.current = [];
 
     for (const op of ops) {
-      ws.send({ type: 'operation', operation: op });
+      ws.send({ type: 'operation', operation: op, senderId: useRoomStore.getState().clientId });
     }
   }, []);
 

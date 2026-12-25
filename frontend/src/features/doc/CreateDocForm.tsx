@@ -35,6 +35,7 @@ export function CreateDocForm({ onCreated, createDoc, onCancel }: CreateDocFormP
   return (
     <Space.Compact style={{ width: '100%' }}>
       <Input
+        aria-label="Document title"
         prefix={<PlusOutlined />}
         placeholder="New document title…"
         value={title}

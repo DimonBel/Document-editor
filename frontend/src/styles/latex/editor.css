@@ -1,0 +1,152 @@
+/* ── Code editor ── */
+.ltx-editor-body {
+  flex: 1;
+  display: flex;
+  overflow: hidden;
+  background: var(--color-surface);
+}
+
+.ltx-editor-body--cm {
+  flex-direction: column;
+}
+
+.ltx-editor-body--cm .cm-editor {
+  flex: 1;
+  height: 100%;
+  background: var(--color-surface) !important;
+  color: var(--color-neutral-900);
+}
+
+.ltx-editor-body--cm .cm-editor.cm-focused {
+  outline: none;
+  box-shadow: inset 0 0 0 2px rgba(47, 93, 74, 0.22);
+}
+
+.ltx-editor-body--cm .cm-scroller {
+  font-family: var(--font-mono) !important;
+  color: var(--color-neutral-900);
+}
+
+.ltx-editor-body--cm .cm-gutters {
+  background: var(--color-neutral-50) !important;
+  border-right: 1px solid var(--color-border) !important;
+  color: var(--color-neutral-400) !important;
+}
+
+.ltx-editor-body--cm .cm-activeLine,
+.ltx-editor-body--cm .cm-activeLineGutter {
+  background: rgba(47, 93, 74, 0.05) !important;
+}
+
+.ltx-editor-body--cm .cm-content {
+  caret-color: var(--color-brand-600);
+}
+
+/* ── Outline panel ─────────────────────────────────────────────────────── */
+.ltx-panel--outline {
+  flex: 0 0 196px;
+  width: 196px;
+  background: var(--color-sidebar);
+  border-right: 1px solid var(--color-border);
+  overflow: auto;
+}
+
+.ltx-panel--outline .ltx-panel__label {
+  background: var(--color-sidebar);
+}
+
+.ltx-outline {
+  padding: 8px 6px;
+  font-size: 13px;
+  background: transparent;
+}
+
+.ltx-outline--empty {
+  padding: 16px 12px;
+}
+
+.ltx-outline__item {
+  display: flex !important;
+  padding: 0 !important;
+  border: none !important;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ltx-outline__btn {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 5px 8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ltx-outline__btn:disabled {
+  cursor: default;
+}
+
+.ltx-outline__btn:hover:not(:disabled) {
+  background: var(--color-neutral-200);
+}
+
+.ltx-outline__btn:focus-visible {
+  outline: 2px solid var(--color-brand-600);
+  outline-offset: -2px;
+}
+
+.ltx-outline__item--l1 .ltx-outline__btn { padding-left: 8px; font-weight: 600; }
+.ltx-outline__item--l2 .ltx-outline__btn { padding-left: 20px; }
+.ltx-outline__item--l3 .ltx-outline__btn { padding-left: 32px; color: var(--color-neutral-500); }
+
+.ltx-outline__title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ltx-outline__line {
+  margin-left: 8px;
+  font-size: 11px;
+  color: var(--color-neutral-400);
+  font-family: var(--font-mono);
+}
+
+/* ── Symbol palette popover ───────────────────────────────────────────── */
+.ltx-symbol-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+  width: 280px;
+  padding: 4px 0;
+}
+
+.ltx-symbol-btn {
+  font-family: "Cambria Math", "STIX Two Math", serif;
+  font-size: 18px;
+  width: 36px;
+  height: 36px;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-neutral-900);
+}
+
+.ltx-symbol-btn:hover {
+  background: var(--color-brand-50);
+  border-color: var(--color-brand-200);
+}

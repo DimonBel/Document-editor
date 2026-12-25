@@ -80,7 +80,7 @@ async fn run_proxy(client: WebSocket, upstream_url: String, internal_token: Stri
     let (mut upstream_tx, mut upstream_rx) = upstream.split();
     let (mut client_tx, mut client_rx) = client.split();
 
-    let client_to_upstream = tokio::spawn(async move {
+    let mut client_to_upstream = tokio::spawn(async move {
         while let Some(Ok(msg)) = client_rx.next().await {
             let translated = match msg {
                 Message::Text(t) => TMessage::Text(t),
@@ -115,7 +115,7 @@ async fn run_proxy(client: WebSocket, upstream_url: String, internal_token: Stri
         }
     });
 
-    let upstream_to_client = tokio::spawn(async move {
+    let mut upstream_to_client = tokio::spawn(async move {
         while let Some(Ok(msg)) = upstream_rx.next().await {
             let translated = match msg {
                 TMessage::Text(t) => Message::Text(t),
@@ -139,9 +139,11 @@ async fn run_proxy(client: WebSocket, upstream_url: String, internal_token: Stri
 
     // Wait for either leg to finish
     tokio::select! {
-        _ = client_to_upstream => {},
-        _ = upstream_to_client => {},
+        _ = &mut client_to_upstream => {},
+        _ = &mut upstream_to_client => {},
         _ = tokio::time::sleep(Duration::from_secs(3600)) => {} // safety timeout
     }
+    client_to_upstream.abort();
+    upstream_to_client.abort();
     Ok(())
 }

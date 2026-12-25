@@ -1,3 +1,4 @@
+import { connectEditorSocket, readEditorOperation, sendEditorOperation } from './serviceSocket';
 // Lightweight WebSocket client with:
 //  - exponential-backoff reconnect (issue #151: never lose a write)
 //  - bounded offline write queue (issue #151: edits during reconnect
@@ -7,9 +8,6 @@
 //  - drop-on-close of the queue if the client is destroyed so we
 //    don't leak memory when the user navigates away
 //
-// All ops take <100 lines; dependencies stay zero (this file used
-// to import nothing and that contract is preserved for the rest of
-// the app to depend on).
 
 interface WSHandlers {
   onOpen?: () => void;
@@ -28,25 +26,19 @@ export interface CollabMessage {
   [k: string]: unknown;
 }
 
-// Discriminated union of the subset of messages the app currently
-// emits. New cases are added in lockstep with the server.
-const KNOWN_TYPES = new Set<string>([
-  'op', 'cursor', 'presence', 'room_sync', 'doc_sync',
-  'latex_sync', 'doc_snapshot', 'room_snapshot',
-]);
-
-function safeParseMessage(raw: string): CollabMessage | null {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (parsed === null || typeof parsed !== 'object') return null;
-  const obj = parsed as Record<string, unknown>;
-  if (typeof obj.type !== 'string') return null;
-  if (!KNOWN_TYPES.has(obj.type)) return null;  // unknown shape -- drop
-  return obj as CollabMessage;
+function validDrawOperation(message: Record<string, unknown>): message is CollabMessage {
+  if (message.type !== 'operation' || !message.operation || typeof message.operation !== 'object') return false;
+  const operation = message.operation as Record<string, unknown>;
+  if (typeof operation.id !== 'string' || typeof operation.clientId !== 'string'
+    || typeof operation.lamport !== 'number' || !Number.isSafeInteger(operation.lamport)
+    || !operation.op || typeof operation.op !== 'object') return false;
+  const change = operation.op as Record<string, unknown>;
+  if (change.type === 'Delete') return typeof change.id === 'string';
+  if (change.type !== 'Insert' && change.type !== 'Update') return false;
+  if (change.type === 'Update' && typeof change.id !== 'string') return false;
+  if (!change.element || typeof change.element !== 'object') return false;
+  const element = change.element as Record<string, unknown>;
+  return typeof element.id === 'string' && typeof element.type === 'string';
 }
 
 const INITIAL_RETRY_MS = 1000;
@@ -85,8 +77,7 @@ export class WSClient {
     if (this.destroyed) return;
     if (this.ws?.readyState === WebSocket.OPEN) return;
 
-    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${protocol}//${location.host}/ws/${this.roomId}`);
+    const ws = connectEditorSocket('room', this.roomId);
 
     ws.onopen = () => {
       this.retryDelay = INITIAL_RETRY_MS;
@@ -106,20 +97,19 @@ export class WSClient {
     ws.onerror = (e) => this.handlers.onError?.(e);
 
     ws.onmessage = (evt) => {
-      const msg = safeParseMessage(typeof evt.data === 'string' ? evt.data : '');
-      if (!msg) return;  // bad frame -- silently drop, do not crash
-      this.handlers.onMessage?.(msg);
+      const operation = readEditorOperation(evt.data);
+      if (operation && validDrawOperation(operation)) this.handlers.onMessage?.(operation);
     };
 
     this.ws = ws;
   }
 
   send(data: CollabMessage) {
+    // Room service relays and records operation frames. Presence and previews
+    // are kept local until the service exposes a transient frame with peer identity.
+    if (!validDrawOperation(data)) return;
     if (this.ws?.readyState === WebSocket.OPEN) {
-      // Validate before sending.
-      const validated = safeParseMessage(JSON.stringify(data));
-      if (!validated) return;
-      this.ws.send(JSON.stringify(validated));
+      sendEditorOperation(this.ws, data);
       return;
     }
     // Offline: enqueue.
@@ -156,7 +146,7 @@ export class WSClient {
         const batch = this.queue.splice(0, Math.min(50, this.queue.length));
         for (const msg of batch) {
           if (this.ws?.readyState === WebSocket.OPEN) {
-            this.ws.send(JSON.stringify(msg));
+            sendEditorOperation(this.ws, msg);
           } else {
             // Lost the connection mid-drain; re-queue and bail.
             this.queue.unshift(...batch.splice(batch.indexOf(msg)));

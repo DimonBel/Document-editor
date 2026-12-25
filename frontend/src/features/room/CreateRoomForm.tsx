@@ -34,6 +34,7 @@ export function CreateRoomForm({ onCreated, createRoom }: CreateRoomFormProps) {
   return (
     <Space.Compact style={{ width: '100%' }}>
       <Input
+        aria-label="Room name"
         prefix={<PlusOutlined />}
         placeholder="New room name…"
         value={name}

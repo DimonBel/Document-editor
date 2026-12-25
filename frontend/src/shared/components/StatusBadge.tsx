@@ -1,4 +1,4 @@
-import './StatusBadge.css';
+import '../../styles/status-badge.css';
 
 type Status = 'connected' | 'disconnected' | 'reconnecting';
 
