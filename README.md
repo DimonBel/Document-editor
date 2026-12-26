@@ -275,6 +275,7 @@ by hand, set these yourself:
 | `IDENTITY_SERVICE_URL`  | gateway, document and room services                  |
 | `EDITOR_ORIGIN`         | gateway                                              |
 | `GATEWAY_TRUST_PROXY`   | gateway, behind a proxy that sets `X-Forwarded-For`  |
+| `LATEX_MAX_CONCURRENCY` | LaTeX service; default: one per CPU, from 2 to 4     |
 | `RUST_LOG`              | every service                                        |
 
 Secrets need at least 32 characters. See `infra/.env.example`.

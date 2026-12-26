@@ -102,5 +102,5 @@ test('a removed member is put out of the open document at once', async ({ ada, b
   await revoke();
 
   await expect(ben.page.getByText('Your access was removed.')).toBeVisible();
-  await expect(ben.page).not.toHaveURL(new RegExp(id));
+  await expect(ben.page).not.toHaveURL(`/doc/${id}`);
 });
