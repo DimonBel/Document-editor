@@ -1,13 +1,14 @@
 //! `gateway` -- Rust API gateway (replaces the previous Python FastAPI one).
 //!
 //! Responsibilities:
-//! - **Auth**: RS256 JWT issuer, JWKS endpoint, login/refresh/internal-token routes
-//! - **Reverse-proxy**: `/api/v1/{svc}/{path:path}` -> upstream Rust service
-//! - **WebSocket proxy**: `/ws/{svc}/{path:path}` -> upstream Rust service
-//! - **Rate limiting**: Redis token-bucket per (user or IP)
+//! - **Auth**: browser sessions (HttpOnly cookie, stored in Redis)
+//! - **Reverse-proxy**: `/api/v1/{svc}/{path:path}` -> upstream Rust service,
+//!   with a short-lived token naming the signed-in user
+//! - **WebSocket proxy**: `/ws/{svc}/{path:path}` -> upstream Rust service,
+//!   closed when the session ends
+//! - **Rate limiting**: Redis token-bucket per user (or client address)
 //! - **Idempotency**: `Idempotency-Key` header replay (Redis-backed)
 //! - **Correlation**: `X-Correlation-Id` propagation across hops
-//! - **Realtime push**: RabbitMQ -> Server-Sent Events fanout at `/api/realtime/sse`
 //!
 //! Configuration via env (see `config.rs`).
 
@@ -18,9 +19,6 @@ pub mod error;
 pub mod health;
 pub mod middleware;
 pub mod proxy;
-pub mod realtime;
 pub mod security;
 pub mod state;
 pub mod ws;
-
-pub use realtime::SubscriberTable;

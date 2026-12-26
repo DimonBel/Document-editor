@@ -3,32 +3,37 @@
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
-    response::IntoResponse,
-    Json,
+    Extension, Json,
 };
-use chrono::Utc;
+use chrono::{DateTime, SecondsFormat, Utc};
+use ed_auth::User;
 use ed_contracts::{
     events::document::{DocumentCreatedEvent, DocumentDeletedEvent, DocumentUpdatedEvent},
     topics, EventMessage,
 };
-use ed_domain::{Document, DocumentId};
+use ed_domain::{validate_name, Document};
 use ed_errors::AppError;
 use ed_persistence_postgres::make_outbox;
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
 use uuid::Uuid;
 
-use crate::app::AppState;
+use crate::{
+    access::{db_error, require_member, require_owner, Role},
+    app::AppState,
+};
 
-#[derive(Debug, Serialize, Deserialize)]
+const MAX_OWNED_DOCUMENTS: i64 = 1000;
+
+#[derive(Debug, Serialize)]
 pub struct DocumentOut {
     pub id: Uuid,
     pub title: String,
-    pub content_ref: String,
-    pub version: u64,
+    pub version: i64,
+    pub role: Role,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize)]
 pub struct ListDocumentsOut {
     pub items: Vec<DocumentOut>,
     pub next_cursor: Option<String>,
@@ -39,10 +44,9 @@ pub struct CreateDocumentIn {
     pub title: String,
 }
 
-#[derive(Debug, Deserialize, Default)]
+#[derive(Debug, Deserialize)]
 pub struct UpdateDocumentIn {
-    pub title: Option<String>,
-    pub content_ref: Option<String>,
+    pub title: String,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -51,274 +55,260 @@ pub struct ListQuery {
     pub limit: Option<i64>,
 }
 
+/// A cursor is `<created_at>:<id>` of the last item on the previous page.
+fn format_cursor(created_at: DateTime<Utc>, id: Uuid) -> String {
+    format!(
+        "{}:{id}",
+        created_at.to_rfc3339_opts(SecondsFormat::Micros, true)
+    )
+}
+
+fn parse_cursor(cursor: &str) -> Result<(DateTime<Utc>, Uuid), AppError> {
+    // The timestamp contains colons, the id does not: split at the last one.
+    cursor
+        .rsplit_once(':')
+        .and_then(|(created_at, id)| {
+            let created_at = DateTime::parse_from_rfc3339(created_at).ok()?;
+            Some((created_at.with_timezone(&Utc), Uuid::parse_str(id).ok()?))
+        })
+        .ok_or_else(|| AppError::Validation("invalid cursor".into()))
+}
+
 pub async fn list_documents(
     State(state): State<AppState>,
+    Extension(user): Extension<User>,
     Query(q): Query<ListQuery>,
 ) -> Result<Json<ListDocumentsOut>, AppError> {
     let limit = q.limit.unwrap_or(200).clamp(1, 1000);
-    let cache_key = format!("docs:list:{}:{}", q.cursor.as_deref().unwrap_or(""), limit);
-    if let Ok(Some(cached)) = state.cache.get::<ListDocumentsOut>(&cache_key).await {
-        return Ok(Json(cached));
-    }
+    let after = q.cursor.as_deref().map(parse_cursor).transpose()?;
     // Issue #224: cursor pagination via (created_at, id) -- avoids OFFSET
     // scans and stays correct when new rows are inserted.
-    let cursor = q.cursor.as_deref().and_then(|s| {
-        let parts: Vec<&str> = s.splitn(2, ':').collect();
-        if parts.len() == 2 {
-            chrono::DateTime::parse_from_rfc3339(parts[0])
-                .ok()
-                .map(|t| (t.with_timezone(&chrono::Utc), parts[1].to_string()))
-        } else {
-            None
-        }
-    });
-    let rows = if let Some((ts, id)) = cursor {
-        sqlx::query(
-            "SELECT id, title, COALESCE(content_ref,'') AS \"content_ref!\", created_at FROM documents
-             WHERE is_deleted = false AND (created_at, id) < ($1::timestamptz, $2::uuid)
-             ORDER BY created_at DESC, id DESC LIMIT $3",
-        )
-        .bind(ts).bind(id).bind(limit)
-        .fetch_all(&state.pool).await
-    } else {
-        sqlx::query(
-            "SELECT id, title, COALESCE(content_ref,'') AS \"content_ref!\", created_at FROM documents
-             WHERE is_deleted = false ORDER BY created_at DESC, id DESC LIMIT $1",
-        )
-        .bind(limit)
-        .fetch_all(&state.pool).await
-    }
-    .map_err(|e| AppError::Internal(format!("pg: {e}")))?;
-    let items: Vec<DocumentOut> = rows
+    let rows = sqlx::query(
+        "SELECT d.id, d.title, d.version_seq, d.created_at, m.role
+         FROM documents d
+         JOIN document_members m ON m.document_id = d.id AND m.user_id = $1
+         WHERE d.is_deleted = false
+           AND ($2::timestamptz IS NULL OR (d.created_at, d.id) < ($2::timestamptz, $3::uuid))
+         ORDER BY d.created_at DESC, d.id DESC LIMIT $4",
+    )
+    .bind(user.id)
+    .bind(after.map(|(created_at, _)| created_at))
+    .bind(after.map(|(_, id)| id))
+    .bind(limit)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(db_error)?;
+
+    let items = rows
         .iter()
-        .map(|r| -> Result<DocumentOut, AppError> {
+        .map(|row| {
             Ok(DocumentOut {
-                id: r
-                    .try_get("id")
-                    .map_err(|e| AppError::Internal(format!("pg row: {e}")))?,
-                title: r
-                    .try_get("title")
-                    .map_err(|e| AppError::Internal(format!("pg row: {e}")))?,
-                content_ref: r
-                    .try_get("content_ref!")
-                    .or_else(|_| r.try_get("content_ref"))
-                    .map_err(|e| AppError::Internal(format!("pg row: {e}")))?,
-                version: 0,
+                id: row.try_get("id")?,
+                title: row.try_get("title")?,
+                version: row.try_get("version_seq")?,
+                role: Role::from_column(row.try_get("role")?),
             })
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    let next_cursor = rows.last().map(|r| {
-        let ts: chrono::DateTime<Utc> = r.try_get("created_at").unwrap_or_else(|_| Utc::now());
-        let id: Uuid = r.try_get("id").unwrap_or_else(|_| Uuid::nil());
-        format!("{}:{}", ts.to_rfc3339(), id)
-    });
-    let out = ListDocumentsOut {
-        items,
-        next_cursor: if next_cursor.is_some() && rows.len() as i64 == limit {
-            next_cursor
-        } else {
-            None
-        },
+        .collect::<Result<Vec<_>, sqlx::Error>>()
+        .map_err(db_error)?;
+    let next_cursor = match rows.last() {
+        Some(row) if rows.len() as i64 == limit => Some(format_cursor(
+            row.try_get("created_at").map_err(db_error)?,
+            row.try_get("id").map_err(db_error)?,
+        )),
+        _ => None,
     };
-    let _ = state.cache.set_ex(&cache_key, &out, 15).await;
-    Ok(Json(out))
+    Ok(Json(ListDocumentsOut { items, next_cursor }))
 }
 
 pub async fn create_document(
     State(state): State<AppState>,
+    Extension(user): Extension<User>,
     Json(body): Json<CreateDocumentIn>,
 ) -> Result<(StatusCode, Json<DocumentOut>), AppError> {
-    let domain = Document::new(body.title)
-        .map_err(|e: ed_domain::DomainError| AppError::Validation(e.to_string()))?;
+    let domain = Document::new(body.title)?;
     let id: Uuid = domain.id().into();
-    // Issue #223: created_by was hardcoded to Uuid::nil(). When a
-    // CurrentUser is present (added by the auth middleware at the
-    // gateway or by an internal JWT verification), use that id;
-    // otherwise fall back to the service identity.
-    let created_by = std::env::var("SERVICE_ACTOR_ID")
-        .ok()
-        .and_then(|s| Uuid::parse_str(&s).ok())
-        .unwrap_or_else(Uuid::nil);
+    let owned: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM document_members m
+         JOIN documents d ON d.id = m.document_id
+         WHERE m.user_id = $1 AND m.role = 'owner' AND d.is_deleted = false",
+    )
+    .bind(user.id)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(db_error)?;
+    if owned >= MAX_OWNED_DOCUMENTS {
+        return Err(AppError::Validation(format!(
+            "you already own {MAX_OWNED_DOCUMENTS} documents; delete some first"
+        )));
+    }
+
+    let mut transaction = state.pool.begin().await.map_err(db_error)?;
     sqlx::query(
-        "INSERT INTO documents (id, title, content_ref, version_seq, created_by, created_at, updated_at, is_deleted) VALUES ($1, $2, $3, $4, $5, now(), now(), false)",
+        "INSERT INTO documents (id, title, content_ref, version_seq, created_by, created_at, updated_at, is_deleted)
+         VALUES ($1, $2, '', 0, $3, now(), now(), false)",
     )
     .bind(id)
     .bind(&domain.title)
-    .bind("")
-    .bind(domain.audit.entity.version as i64)
-    .bind(created_by)
-    .execute(&state.pool)
+    .bind(user.id)
+    .execute(&mut *transaction)
     .await
-    .map_err(|e| AppError::Internal(format!("pg: {e}")))?;
+    .map_err(db_error)?;
+    sqlx::query(
+        "INSERT INTO document_members (document_id, user_id, email, role)
+         VALUES ($1, $2, $3, 'owner')",
+    )
+    .bind(id)
+    .bind(user.id)
+    .bind(&user.email)
+    .execute(&mut *transaction)
+    .await
+    .map_err(db_error)?;
+    transaction.commit().await.map_err(db_error)?;
 
-    let evt = EventMessage::new(
+    let event = EventMessage::new(
         topics::document::CREATED,
         topics::document::CREATED,
         DocumentCreatedEvent {
             document_id: id,
             title: domain.title.clone(),
-            created_by,
+            created_by: user.id,
             occurred_at: Utc::now(),
         },
         "doc-service",
     );
-    let _ = state
-        .outbox
-        .append(&make_outbox::<DocumentCreatedEvent>(
-            topics::document::CREATED,
-            "Document",
-            &id.to_string(),
-            &evt,
-        ))
-        .await;
+    publish(&state, topics::document::CREATED, id, &event).await;
 
-    let _ = state.cache.delete("docs:list").await;
     Ok((
         StatusCode::CREATED,
         Json(DocumentOut {
             id,
             title: domain.title,
-            content_ref: String::new(),
             version: 0,
+            role: Role::Owner,
         }),
     ))
 }
 
 pub async fn get_document(
     State(state): State<AppState>,
+    Extension(user): Extension<User>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<DocumentOut>, AppError> {
+    let role = require_member(&state.pool, id, user.id).await?;
     let row = sqlx::query(
-        "SELECT id, title, COALESCE(content_ref, '') AS \"content_ref!\" FROM documents WHERE id = $1 AND is_deleted = false",
+        "SELECT title, version_seq FROM documents WHERE id = $1 AND is_deleted = false",
     )
     .bind(id)
     .fetch_optional(&state.pool)
     .await
-    .map_err(|e| AppError::Internal(format!("pg: {e}")))?
+    .map_err(db_error)?
     .ok_or(AppError::NotFound)?;
     Ok(Json(DocumentOut {
-        id: row
-            .try_get("id")
-            .map_err(|e| AppError::Internal(format!("pg row: {e}")))?,
-        title: row
-            .try_get("title")
-            .map_err(|e| AppError::Internal(format!("pg row: {e}")))?,
-        content_ref: row
-            .try_get("content_ref!")
-            .or_else(|_| row.try_get("content_ref"))
-            .map_err(|e| AppError::Internal(format!("pg row: {e}")))?,
-        version: 0,
+        id,
+        title: row.try_get("title").map_err(db_error)?,
+        version: row.try_get("version_seq").map_err(db_error)?,
+        role,
     }))
 }
 
 pub async fn delete_document(
     State(state): State<AppState>,
+    Extension(user): Extension<User>,
     Path(id): Path<Uuid>,
-) -> Result<impl IntoResponse, AppError> {
-    let found = sqlx::query("SELECT 1 AS x FROM documents WHERE id = $1 AND is_deleted = false")
-        .bind(id)
-        .fetch_optional(&state.pool)
-        .await
-        .map_err(|e| AppError::Internal(format!("pg: {e}")))?;
-    if found.is_none() {
-        return Err(AppError::NotFound);
-    }
+) -> Result<StatusCode, AppError> {
+    require_owner(&state.pool, id, user.id).await?;
     sqlx::query("UPDATE documents SET is_deleted = true, deleted_at = now() WHERE id = $1")
         .bind(id)
         .execute(&state.pool)
         .await
-        .map_err(|e| AppError::Internal(format!("pg: {e}")))?;
+        .map_err(db_error)?;
+    state.revocations.revoke(id, None);
 
-    let evt = EventMessage::new(
+    let event = EventMessage::new(
         topics::document::DELETED,
         topics::document::DELETED,
         DocumentDeletedEvent {
             document_id: id,
-            deleted_by: Uuid::nil(),
+            deleted_by: user.id,
         },
         "doc-service",
     );
-    let _ = state
-        .outbox
-        .append(&make_outbox::<DocumentDeletedEvent>(
-            topics::document::DELETED,
-            "Document",
-            &id.to_string(),
-            &evt,
-        ))
-        .await;
+    publish(&state, topics::document::DELETED, id, &event).await;
 
-    let _ = state.cache.delete("docs:list").await;
     Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn update_document(
     State(state): State<AppState>,
+    Extension(user): Extension<User>,
     Path(id): Path<Uuid>,
     Json(body): Json<UpdateDocumentIn>,
 ) -> Result<Json<DocumentOut>, AppError> {
-    // Issue #222: reject empty PATCH-like updates with 400.
-    if body.title.is_none() && body.content_ref.is_none() {
-        return Err(AppError::Validation(
-            "at least one of `title` or `content_ref` is required".into(),
-        ));
-    }
-    let did = DocumentId::from(id);
+    let title = validate_name(&body.title, "title")?;
+    let role = require_member(&state.pool, id, user.id).await?;
 
     // Issue #246: collapse SELECT-then-UPDATE into one UPDATE ... RETURNING.
-    let row = sqlx::query(
-        "UPDATE documents SET
-             title       = COALESCE($1, title),
-             content_ref = COALESCE($2, content_ref),
-             version_seq = version_seq + 1,
-             updated_at  = now()
-         WHERE id = $3 AND is_deleted = false
-         RETURNING id, title, COALESCE(content_ref,'') AS \"content_ref!\", version_seq",
+    let version: i64 = sqlx::query_scalar(
+        "UPDATE documents SET title = $1, version_seq = version_seq + 1, updated_at = now()
+         WHERE id = $2 AND is_deleted = false
+         RETURNING version_seq",
     )
-    .bind(body.title.as_deref())
-    .bind(body.content_ref.as_deref())
+    .bind(&title)
     .bind(id)
     .fetch_optional(&state.pool)
     .await
-    .map_err(|e| AppError::Internal(format!("pg: {e}")))?
+    .map_err(db_error)?
     .ok_or(AppError::NotFound)?;
 
-    let new_title: String = row
-        .try_get("title")
-        .map_err(|e| AppError::Internal(format!("pg row: {e}")))?;
-    let new_ref: String = row
-        .try_get("content_ref!")
-        .or_else(|_| row.try_get("content_ref"))
-        .map_err(|e| AppError::Internal(format!("pg row: {e}")))?;
-    let new_version: i64 = row
-        .try_get("version_seq")
-        .map_err(|e| AppError::Internal(format!("pg row: {e}")))?;
-
-    let evt = EventMessage::new(
+    let event = EventMessage::new(
         topics::document::UPDATED,
         topics::document::UPDATED,
         DocumentUpdatedEvent {
             document_id: id,
-            title: new_title.clone(),
-            new_version_seq: new_version as u64,
+            title: title.clone(),
+            new_version_seq: version as u64,
         },
         "doc-service",
     );
-    let _ = state
-        .outbox
-        .append(&make_outbox::<DocumentUpdatedEvent>(
-            topics::document::UPDATED,
-            "Document",
-            &did.to_string(),
-            &evt,
-        ))
-        .await;
-    let _ = state.cache.delete("docs:list").await;
+    publish(&state, topics::document::UPDATED, id, &event).await;
 
     Ok(Json(DocumentOut {
         id,
-        title: new_title,
-        content_ref: new_ref,
-        version: new_version as u64,
+        title,
+        version,
+        role,
     }))
+}
+
+async fn publish<T: Serialize>(
+    state: &AppState,
+    topic: &str,
+    document: Uuid,
+    event: &EventMessage<T>,
+) {
+    let message = make_outbox::<T>(topic, "Document", &document.to_string(), event);
+    if let Err(error) = state.outbox.append(&message).await {
+        tracing::warn!(%error, %document, topic, "failed to record event");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cursor_round_trip_keeps_timestamp_and_id() {
+        let created_at = DateTime::parse_from_rfc3339("2026-12-26T01:02:03.456789Z")
+            .expect("timestamp")
+            .with_timezone(&Utc);
+        let id = Uuid::from_u128(7);
+        let cursor = format_cursor(created_at, id);
+        assert_eq!(parse_cursor(&cursor).expect("cursor"), (created_at, id));
+    }
+
+    #[test]
+    fn parse_cursor_rejects_garbage() {
+        assert!(parse_cursor("nonsense").is_err());
+    }
 }

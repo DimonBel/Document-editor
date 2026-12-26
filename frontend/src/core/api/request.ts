@@ -23,5 +23,6 @@ export async function requestJson<T>(url: string, init: RequestInit = {}): Promi
       .find(value => typeof value === 'string' && value.trim());
     throw new ApiError(response.status, message ?? 'The request could not be completed.');
   }
+  if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }

@@ -2,6 +2,7 @@ name: ed
 
 # ----------------------------------------------------------------------------
 # Document-editor refactor -- full local stack.
+# First:  sh infra/gen-env.sh   (PowerShell: .\infra\gen-env.ps1)
 # Usage:  docker compose -f infra/docker-compose.yml up
 # Stop:   docker compose -f infra/docker-compose.yml down
 # Reset:  docker compose -f infra/docker-compose.yml down -v
@@ -32,7 +33,7 @@ services:
     environment:
       POSTGRES_DB: ed
       POSTGRES_USER: ed
-      POSTGRES_PASSWORD: ed
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run infra/gen-env first}
     volumes: ["pg:/var/lib/postgresql/data"]
     read_only: true
     tmpfs:
@@ -54,10 +55,8 @@ services:
     restart: unless-stopped
     environment:
       # Issue #229: enable SCRAM authentication on the default admin DB.
-      # Operators can override via .env; the values below are the local
-      # default and are intentionally weak.
       MONGO_INITDB_ROOT_USERNAME: ${MONGO_USERNAME:-ed}
-      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:-ed}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?run infra/gen-env first}
     volumes: ["mongo:/data/db"]
     # Issue #229: the hardened `read_only: true` caused the broker to
     # crash-loop because WiredTiger has to write to /data/db. Keep the
@@ -78,17 +77,16 @@ services:
     image: redis:7-alpine
     container_name: ed-redis
     restart: unless-stopped
-    # Issue #229: require authentication. Operators should override in
-    # .env; the values below are the local default.
+    # Issue #229: require authentication.
     command:
       - "redis-server"
       - "--requirepass"
-      - "${REDIS_PASSWORD:-ed}"
+      - "${REDIS_PASSWORD:?run infra/gen-env first}"
     volumes: ["redis:/data"]
     tmpfs:
       - /tmp
     healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-ed}", "ping"]
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -101,16 +99,15 @@ services:
     container_name: ed-rabbit
     hostname: rabbit
     restart: unless-stopped
-    # Issue #230: bind management UI to loopback only.
-    ports: ["127.0.0.1:15672:15672"]
+    # Issue #230: nothing is published to the host.
     environment:
-      RABBITMQ_VHOST: /
-    volumes:
-      - rabbit_state:/var/lib/rabbitmq
-      - ./docker/rabbit/definitions.json:/etc/rabbitmq/definitions.json:ro
-      - ./docker/rabbit/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      RABBITMQ_DEFAULT_USER: ed
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?run infra/gen-env first}
+    # Holds only messages in transit (the outbox in Postgres is the durable
+    # copy), and starting empty lets a new password take effect.
     tmpfs:
       - /tmp
+      - /var/lib/rabbitmq
     healthcheck:
       test: ["CMD", "su-exec", "rabbitmq", "rabbitmq-diagnostics", "check_port_listener", "5672"]
       interval: 10s
@@ -135,17 +132,17 @@ services:
       HOST: 0.0.0.0
       PORT: 8080
       SERVICE_NAME: room-service
-      INTERNAL_SERVICE_TOKEN_SECRET: &internal-service-token-secret ${INTERNAL_SERVICE_TOKEN_SECRET:-local-development-secret-change-me-32-bytes}
-      DATABASE_URL: postgres://${POSTGRES_USERNAME:-ed}:${POSTGRES_PASSWORD:-ed}@postgres:5432/ed
-      MONGO_URL: mongodb://${MONGO_USERNAME:-ed}:${MONGO_PASSWORD:-ed}@mongo:27017/ed?authSource=admin
-      REDIS_URL: redis://:${REDIS_PASSWORD:-ed}@redis:6379
-      RABBITMQ_URL: amqp://room-service:${RABBIT_ROOM_PASSWORD:-ed}@rabbit:5672/%2f
+      INTERNAL_SERVICE_TOKEN_SECRET: &internal-service-token-secret ${INTERNAL_SERVICE_TOKEN_SECRET:?run infra/gen-env first}
+      IDENTITY_SERVICE_URL: http://identity-service:8080
+      DATABASE_URL: postgres://${POSTGRES_USERNAME:-ed}:${POSTGRES_PASSWORD}@postgres:5432/ed
+      MONGO_URL: mongodb://${MONGO_USERNAME:-ed}:${MONGO_PASSWORD}@mongo:27017/ed?authSource=admin
+      RABBITMQ_URL: amqp://ed:${RABBITMQ_PASSWORD}@rabbit:5672/%2f
       RUST_LOG: info,room_service=debug,tower_http=info
     depends_on:
       postgres: { condition: service_healthy }
-      mongo:    { condition: service_healthy }
-      redis:    { condition: service_healthy }
-      rabbit:   { condition: service_healthy }
+      mongo: { condition: service_healthy }
+      rabbit: { condition: service_healthy }
+      identity-service: { condition: service_healthy }
     read_only: true
     tmpfs:
       - /tmp
@@ -173,16 +170,14 @@ services:
       PORT: 8080
       SERVICE_NAME: doc-service
       INTERNAL_SERVICE_TOKEN_SECRET: *internal-service-token-secret
-      DATABASE_URL: postgres://${POSTGRES_USERNAME:-ed}:${POSTGRES_PASSWORD:-ed}@postgres:5432/ed
-      MONGO_URL: mongodb://${MONGO_USERNAME:-ed}:${MONGO_PASSWORD:-ed}@mongo:27017/ed?authSource=admin
-      REDIS_URL: redis://:${REDIS_PASSWORD:-ed}@redis:6379
-      RABBITMQ_URL: amqp://doc-service:${RABBIT_DOC_PASSWORD:-ed}@rabbit:5672/%2f
+      IDENTITY_SERVICE_URL: http://identity-service:8080
+      DATABASE_URL: postgres://${POSTGRES_USERNAME:-ed}:${POSTGRES_PASSWORD}@postgres:5432/ed
+      RABBITMQ_URL: amqp://ed:${RABBITMQ_PASSWORD}@rabbit:5672/%2f
       RUST_LOG: info,doc_service=debug,tower_http=info
     depends_on:
       postgres: { condition: service_healthy }
-      mongo:    { condition: service_healthy }
-      redis:    { condition: service_healthy }
-      rabbit:   { condition: service_healthy }
+      rabbit: { condition: service_healthy }
+      identity-service: { condition: service_healthy }
     read_only: true
     tmpfs:
       - /tmp
@@ -210,18 +205,16 @@ services:
       PORT: 8080
       SERVICE_NAME: latex-service
       INTERNAL_SERVICE_TOKEN_SECRET: *internal-service-token-secret
-      DATABASE_URL: postgres://${POSTGRES_USERNAME:-ed}:${POSTGRES_PASSWORD:-ed}@postgres:5432/ed
-      MONGO_URL: mongodb://${MONGO_USERNAME:-ed}:${MONGO_PASSWORD:-ed}@mongo:27017/ed?authSource=admin
-      REDIS_URL: redis://:${REDIS_PASSWORD:-ed}@redis:6379
-      RABBITMQ_URL: amqp://latex-service:${RABBIT_LATEX_PASSWORD:-ed}@rabbit:5672/%2f
+      DATABASE_URL: postgres://${POSTGRES_USERNAME:-ed}:${POSTGRES_PASSWORD}@postgres:5432/ed
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      RABBITMQ_URL: amqp://ed:${RABBITMQ_PASSWORD}@rabbit:5672/%2f
       LATEX_ARTEFACTS_DIR: /var/lib/latex
       RUST_LOG: info,latex_service=debug,tower_http=info
     volumes: ["latex_artefacts:/var/lib/latex"]
     depends_on:
       postgres: { condition: service_healthy }
-      mongo:    { condition: service_healthy }
-      redis:    { condition: service_healthy }
-      rabbit:   { condition: service_healthy }
+      redis: { condition: service_healthy }
+      rabbit: { condition: service_healthy }
     read_only: true
     tmpfs:
       - /tmp
@@ -232,6 +225,9 @@ services:
       timeout: 3s
       retries: 10
     logging: *default-logging
+    # A runaway document must not take the machine down with it.
+    mem_limit: 1g
+    pids_limit: 200
     networks: [ednet]
     security_opt: [no-new-privileges:true]
 
@@ -245,7 +241,7 @@ services:
     container_name: ed-identity-service
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgres://${POSTGRES_USERNAME:-ed}:${POSTGRES_PASSWORD:-ed}@postgres:5432/ed
+      DATABASE_URL: postgres://${POSTGRES_USERNAME:-ed}:${POSTGRES_PASSWORD}@postgres:5432/ed
       INTERNAL_SERVICE_TOKEN_SECRET: *internal-service-token-secret
       RUST_LOG: info,identity_service=debug
     depends_on:
@@ -279,27 +275,21 @@ services:
       EDITOR_ORIGIN: ${EDITOR_ORIGIN:-http://localhost:5173}
       IDENTITY_SERVICE_URL: http://identity-service:8080
       INTERNAL_SERVICE_TOKEN_SECRET: *internal-service-token-secret
-      DATABASE_URL: postgres://${POSTGRES_USERNAME:-ed}:${POSTGRES_PASSWORD:-ed}@postgres:5432/ed
-      MONGO_URL: mongodb://${MONGO_USERNAME:-ed}:${MONGO_PASSWORD:-ed}@mongo:27017/ed?authSource=admin
-      REDIS_URL: redis://:${REDIS_PASSWORD:-ed}@redis:6379
-      RABBITMQ_URL: amqp://gateway:${RABBIT_GATEWAY_PASSWORD:-ed}@rabbit:5672/%2f
-      JWT_ISSUER: ed-gateway
-      JWT_AUDIENCE: ed-services
-      JWKS_URL: http://gateway:8080/.well-known/jwks.json
+      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
+      # The frontend's nginx overwrites X-Forwarded-For.
+      GATEWAY_TRUST_PROXY: "true"
       RUST_LOG: info,gateway=debug,tower_http=info
     ports: ["127.0.0.1:8080:8080"]
     depends_on:
-      rabbit:       { condition: service_healthy }
+      redis: { condition: service_healthy }
       room-service: { condition: service_healthy }
-      doc-service:  { condition: service_healthy }
+      doc-service: { condition: service_healthy }
       latex-service: { condition: service_healthy }
       identity-service: { condition: service_healthy }
     read_only: true
     tmpfs:
       - /tmp
       - /var/tmp
-      # Issue #212: persist the gateway's RSA keypair across restarts.
-      - /var/lib/ed/gateway:uid=10001,mode=0700
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
       interval: 10s
@@ -335,7 +325,6 @@ volumes:
   pg: {}
   mongo: {}
   redis: {}
-  rabbit_state: {}
   latex_artefacts: {}
 
 networks:

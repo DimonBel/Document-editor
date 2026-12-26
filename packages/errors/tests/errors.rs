@@ -26,7 +26,8 @@ fn infra_maps_to_502() {
     let e = AppError::Infra("db down".into());
     assert_eq!(e.http_status(), 502);
     let p = e.to_problem(None);
-    assert!(p.detail.unwrap().contains("db down"));
+    // The cause is logged, never sent to the client.
+    assert_eq!(p.detail, None);
 }
 
 #[test]

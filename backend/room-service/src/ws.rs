@@ -9,18 +9,20 @@
 //!      to RabbitMQ) so other replicas see them.
 //!
 //! External connections are terminated by `gateway/src/ws.rs` and
-//! forwarded with `Authorization: Internal <internal-token>`; no
-//! per-message JWT here.
+//! forwarded with a gateway token naming the user. Membership is
+//! checked when the socket opens and a removal closes it.
 
 use axum::{
     extract::{
-        ws::{Message, WebSocket, WebSocketUpgrade},
+        ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
         Path, State,
     },
-    http::StatusCode,
-    response::{IntoResponse, Response},
+    response::Response,
+    Extension,
 };
 use chrono::{DateTime, Utc};
+use ed_auth::User;
+use ed_errors::AppError;
 use futures_util::{SinkExt, StreamExt};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -30,7 +32,10 @@ use std::time::Duration;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 use uuid::Uuid;
 
-use crate::handlers::RoomAppState;
+use crate::{handlers::RoomAppState, room::require_member};
+
+/// Close code telling the client that its access was taken away.
+const ACCESS_REMOVED: u16 = 4403;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -105,26 +110,17 @@ impl RoomHub {
 
 pub async fn ws_handler(
     State(state): State<RoomAppState>,
+    Extension(user): Extension<User>,
     Path(room_id): Path<Uuid>,
     ws: WebSocketUpgrade,
-) -> Response {
+) -> Result<Response, AppError> {
+    let revoked = state.revocations.watch(room_id, user.id);
+    require_member(&state.repo, room_id, user.id).await?;
     let hub = state.hub.clone();
     let outbox = state.outbox.clone();
-    ws.on_upgrade(move |socket| async move {
-        run(socket, hub, outbox, room_id.to_string()).await;
-    })
-}
-
-/// Reject WS upgrades whose room id is not a UUID (issue #241).
-pub async fn ws_handler_validate(Path(room_id): Path<String>) -> Response {
-    if uuid::Uuid::parse_str(&room_id).is_err() {
-        return (
-            StatusCode::BAD_REQUEST,
-            format!("invalid room id (expected UUID): {room_id}"),
-        )
-            .into_response();
-    }
-    (StatusCode::OK, "ok").into_response()
+    Ok(ws.on_upgrade(move |socket| async move {
+        run(socket, hub, outbox, room_id.to_string(), revoked).await;
+    }))
 }
 
 async fn run(
@@ -132,6 +128,7 @@ async fn run(
     hub: RoomHub,
     outbox: Arc<dyn ed_persistence_postgres::OutboxStore>,
     room_id: String,
+    revoked: impl std::future::Future<Output = ()>,
 ) {
     let (out_tx, mut out_rx) = unbounded_channel::<WsFrame>();
     hub.inner
@@ -141,12 +138,18 @@ async fn run(
         .push(out_tx.clone());
 
     let (mut ws_tx, mut ws_rx) = socket.split();
+    tokio::pin!(revoked);
 
     // Drainer: hub -> WS.
     // Process hub messages and client messages on one task so the WebSocket
     // sink is never moved into a competing writer task.
     loop {
         let msg = tokio::select! {
+            () = &mut revoked => {
+                let close = CloseFrame { code: ACCESS_REMOVED, reason: "access removed".into() };
+                let _ = ws_tx.send(Message::Close(Some(close))).await;
+                break;
+            }
             Some(frame) = out_rx.recv() => {
                 let text = match serde_json::to_string(&frame) { Ok(s) => s, Err(_) => continue };
                 if ws_tx.send(Message::Text(text)).await.is_err() { break; }

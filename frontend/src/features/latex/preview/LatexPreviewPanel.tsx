@@ -2,11 +2,10 @@ import type { RefObject } from 'react';
 import { Button, Tooltip, message } from 'antd';
 import { CopyOutlined, FileTextOutlined, WarningOutlined } from '@ant-design/icons';
 
-// The LaTeX preview iframe is loaded as a same-origin static file
-// (frontend/public/latex-preview.html) so we can address it with a
-// concrete origin instead of '*'. This satisfies CodeQL's
-// js/wildcard-postmessage check on both the parent and iframe sides.
-const PREVIEW_IFRAME_SRC = `${import.meta.env.BASE_URL}latex-preview.html`.replace(/\/+/g, '/');
+// The preview renders text written by other people. It runs in a sandbox
+// without "allow-same-origin", so even a sanitizer bypass cannot reach the
+// application, its cookies or its API.
+const PREVIEW_IFRAME_SRC = `${import.meta.env.BASE_URL}preview/latex-preview.html`.replace(/\/+/g, '/');
 
 
 type Props = {
@@ -35,7 +34,7 @@ export function LatexPreviewPanel({ iframeRef, hasCompiled, status, errorMsg }: 
             ref={iframeRef}
             className="ltx-iframe"
             src={PREVIEW_IFRAME_SRC}
-            sandbox="allow-scripts allow-modals allow-same-origin"
+            sandbox="allow-scripts"
             title="LaTeX Preview"
             style={{ display: hasCompiled && !(status === 'error' && errorMsg) ? 'block' : 'none' }}
           />

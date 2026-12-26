@@ -1,6 +1,7 @@
 use crate::entity::AuditableEntity;
-use crate::error::{DomainError, DomainResult};
+use crate::error::DomainResult;
 use crate::ids::DocumentId;
+use crate::name::validate_name;
 use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Document {
@@ -12,13 +13,10 @@ pub struct Document {
 }
 impl Document {
     pub fn new(title: String) -> DomainResult<Self> {
-        let t = title.trim();
-        if t.is_empty() {
-            return Err(DomainError::Validation("title empty".into()));
-        }
+        let title = validate_name(&title, "title")?;
         Ok(Self {
             audit: AuditableEntity::new(DocumentId::new()),
-            title: t.to_string(),
+            title,
             content_ref: String::new(),
             version_seq: 0,
         })
@@ -27,11 +25,7 @@ impl Document {
         self.audit.entity.id
     }
     pub fn set_title(&mut self, t: String) -> DomainResult<()> {
-        let t = t.trim();
-        if t.is_empty() {
-            return Err(DomainError::Validation("title empty".into()));
-        }
-        self.title = t.to_string();
+        self.title = validate_name(&t, "title")?;
         self.audit.entity.version += 1;
         Ok(())
     }

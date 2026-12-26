@@ -61,6 +61,7 @@ pub fn router(pool: PgPool, internal_secret: &str) -> anyhow::Result<Router> {
     let internal = Router::new()
         .route("/internal/users/register", post(register))
         .route("/internal/users/verify", post(verify))
+        .route("/internal/users/by-email", post(find_user_by_email))
         .route("/internal/users/:id", get(find_user))
         .route_layer(middleware::from_fn_with_state(
             Arc::<[u8]>::from(internal_secret.as_bytes()),
@@ -159,6 +160,30 @@ async fn verify(
     .await?
     .map(Json)
     .ok_or_else(invalid)
+}
+
+#[derive(Deserialize)]
+struct EmailLookup {
+    email: String,
+}
+
+/// Lets a service share an item with an existing account.
+async fn find_user_by_email(
+    State(state): State<AppState>,
+    Json(body): Json<EmailLookup>,
+) -> Result<Json<User>, ApiError> {
+    let not_found = || ApiError(StatusCode::NOT_FOUND, "account not found");
+    let email = credentials::normalize_email(&body.email).ok_or_else(not_found)?;
+    store::by_email(&state.pool, &email)
+        .await
+        .map_err(ApiError::internal)?
+        .map(|record| {
+            Json(User {
+                id: record.id,
+                email: record.email,
+            })
+        })
+        .ok_or_else(not_found)
 }
 
 async fn find_user(

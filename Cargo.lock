@@ -293,28 +293,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "async-stream"
-version = "0.3.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b5a71a6f37880a80d1d7f19efd781e4b5de42c88f0722cc13bcb6cc2cfe8476"
-dependencies = [
- "async-stream-impl",
- "futures-core",
- "pin-project-lite",
-]
-
-[[package]]
-name = "async-stream-impl"
-version = "0.3.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7c24de15d275a1ecfd47a380fb4d5ec9bfe0933f309ed5e705b775596a3574d"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "async-task"
 version = "4.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1028,9 +1006,7 @@ dependencies = [
  "anyhow",
  "axum",
  "chrono",
- "deadpool-redis",
  "ed-auth",
- "ed-cache",
  "ed-contracts",
  "ed-domain",
  "ed-errors",
@@ -1062,13 +1038,12 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "chrono",
- "ed-domain",
  "ed-errors",
- "http",
  "jsonwebtoken",
+ "reqwest",
  "serde",
- "serde_json",
  "thiserror 1.0.69",
+ "tokio",
  "uuid",
 ]
 
@@ -1456,8 +1431,6 @@ name = "gateway"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "argon2",
- "async-stream",
  "async-trait",
  "axum",
  "base64 0.22.1",
@@ -1465,34 +1438,21 @@ dependencies = [
  "chrono",
  "deadpool-redis",
  "ed-auth",
- "ed-cache",
- "ed-contracts",
- "ed-domain",
- "ed-errors",
- "ed-messaging-rabbitmq",
  "ed-observability",
  "futures",
  "futures-util",
- "hex",
  "http",
  "http-body-util",
  "hyper",
  "hyper-util",
- "jsonwebtoken",
- "lapin",
- "parking_lot",
- "pin-project-lite",
  "rand 0.8.8",
  "redis",
  "reqwest",
- "rsa",
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "subtle",
  "thiserror 1.0.69",
  "tokio",
- "tokio-stream",
  "tokio-tungstenite",
  "tower",
  "tower-http",
@@ -1965,6 +1925,7 @@ dependencies = [
  "anyhow",
  "argon2",
  "axum",
+ "ed-auth",
  "ed-observability",
  "serde",
  "sqlx",
@@ -3200,9 +3161,7 @@ dependencies = [
  "axum",
  "bson",
  "chrono",
- "deadpool-redis",
  "ed-auth",
- "ed-cache",
  "ed-contracts",
  "ed-domain",
  "ed-errors",
@@ -3212,6 +3171,7 @@ dependencies = [
  "ed-persistence-postgres",
  "futures-util",
  "lapin",
+ "mongodb",
  "parking_lot",
  "serde",
  "serde_json",
@@ -3237,7 +3197,6 @@ dependencies = [
  "pkcs1",
  "pkcs8",
  "rand_core 0.6.4",
- "sha2 0.10.9",
  "signature",
  "spki",
  "subtle",
@@ -4209,7 +4168,6 @@ dependencies = [
  "futures-core",
  "pin-project-lite",
  "tokio",
- "tokio-util",
 ]
 
 [[package]]

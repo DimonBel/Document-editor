@@ -1,13 +1,18 @@
 #!/bin/sh
-# Smoke test of a running stack: sign up, then compile a document to PDF and DOCX.
+# Smoke test of a running stack: sign up, keep a document private, share it,
+# then compile a document to PDF and DOCX.
 set -eu
 
 BASE="${BASE:-http://localhost:5173}"
 JAR="$(mktemp)"
+OTHER_JAR="$(mktemp)"
 OUT="$(mktemp)"
-trap 'rm -f "$JAR" "$OUT"' EXIT
+trap 'rm -f "$JAR" "$OTHER_JAR" "$OUT"' EXIT
 
 SOURCE='{"source":"\\documentclass{article}\\begin{document}Hello $a<b$\\end{document}"}'
+DOCS=/api/v1/doc-service/api/documents
+RUN="$(date +%s)"
+OTHER_EMAIL="smoke-other-$RUN@example.test"
 
 expect() {
     label="$1"
@@ -21,15 +26,43 @@ expect() {
     echo "ok   $label"
 }
 
+# request JAR METHOD PATH [BODY [curl args]] -- prints the status code.
 request() {
-    path="$1"
-    body="$2"
-    shift 2
-    curl -sS -o "$OUT" -w '%{http_code}' -b "$JAR" -c "$JAR" \
-        -H "Origin: $BASE" -H 'Content-Type: application/json' \
-        "$@" --data-binary "$body" "$BASE$path"
+    jar="$1"
+    method="$2"
+    path="$3"
+    body="${4:-}"
+    shift 3
+    if [ "$#" -gt 0 ]; then shift; fi
+    if [ -n "$body" ]; then
+        set -- "$@" --data-binary "$body"
+    fi
+    curl -sS -o "$OUT" -w '%{http_code}' -X "$method" -b "$jar" -c "$jar" \
+        -H "Origin: $BASE" -H 'Content-Type: application/json' "$@" "$BASE$path"
 }
 
-expect "register" 201 "$(request /auth/register "{\"email\":\"smoke-$(date +%s)@example.test\",\"password\":\"smoke-password-123\"}")"
-expect "pdf" 200 "$(request /api/v1/latex-service/api/latex/compile "$SOURCE" -H 'Accept: application/pdf')"
-expect "docx" 200 "$(request /api/v1/latex-service/api/latex/to-docx "$SOURCE")"
+account() {
+    echo "{\"email\":\"$1\",\"password\":\"smoke-password-123\"}"
+}
+
+expect "register" 201 "$(request "$JAR" POST /auth/register "$(account "smoke-$RUN@example.test")")"
+expect "register second account" 201 "$(request "$OTHER_JAR" POST /auth/register "$(account "$OTHER_EMAIL")")"
+
+expect "create document" 201 "$(request "$JAR" POST "$DOCS" '{"title":"smoke"}')"
+DOC="$(sed -n 's/.*"id":"\([0-9a-f-]*\)".*/\1/p' "$OUT")"
+expect "list with a query string" 200 "$(request "$JAR" GET "$DOCS?limit=5")"
+expect "hidden from others" 404 "$(request "$OTHER_JAR" GET "$DOCS/$DOC")"
+expect "invite" 201 "$(request "$JAR" POST "$DOCS/$DOC/members" "{\"email\":\"$OTHER_EMAIL\"}")"
+MEMBER="$(sed -n 's/.*"user_id":"\([0-9a-f-]*\)".*/\1/p' "$OUT")"
+expect "visible once invited" 200 "$(request "$OTHER_JAR" GET "$DOCS/$DOC")"
+expect "only the owner deletes" 403 "$(request "$OTHER_JAR" DELETE "$DOCS/$DOC")"
+expect "remove member" 204 "$(request "$JAR" DELETE "$DOCS/$DOC/members/$MEMBER")"
+expect "hidden again" 404 "$(request "$OTHER_JAR" GET "$DOCS/$DOC")"
+expect "delete document" 204 "$(request "$JAR" DELETE "$DOCS/$DOC")"
+
+COMPILE=/api/v1/latex-service/api/latex
+expect "pdf" 200 "$(request "$JAR" POST "$COMPILE/compile" "$SOURCE" -H 'Accept: application/pdf')"
+expect "docx" 200 "$(request "$JAR" POST "$COMPILE/to-docx" "$SOURCE")"
+
+expect "sign out" 204 "$(request "$JAR" POST /auth/logout)"
+expect "signed out" 401 "$(request "$JAR" GET "$DOCS")"

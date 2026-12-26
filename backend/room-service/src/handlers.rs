@@ -1,4 +1,4 @@
-//! Room CRUD -- real Mongo-backed storage with a Redis read-through cache.
+//! Room CRUD -- real Mongo-backed storage.
 //!
 //! Per #146 vertical-slice: replaces the placeholder handlers with
 //! real persisted CRUD. Event publishing to the relay is wired in
@@ -9,192 +9,218 @@
 use axum::{
     extract::{Path, State},
     http::StatusCode,
-    response::IntoResponse,
-    Json,
+    Extension, Json,
 };
-use ed_cache::Cache;
-use ed_domain::{DomainError, Room, UserId};
+use chrono::Utc;
+use ed_auth::{IdentityClient, Revocations, User};
+use ed_domain::{Room, UserId};
 use ed_errors::AppError;
-use ed_persistence_mongo::{AuditFields, CollectionName, MongoRepo};
+use ed_persistence_mongo::{AuditFields, MongoRepo};
 use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use uuid::Uuid;
 
-use crate::ws::RoomHub;
+use crate::{
+    room::{
+        db_error, require_member, require_owner, visible_to, LatexCommit, Member, Role, RoomDoc,
+    },
+    ws::RoomHub,
+};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RoomDoc {
-    #[serde(rename = "_id")]
-    pub id: String,
-    pub name: String,
-    pub created_by: String,
-    pub latex_source: Option<String>,
-    #[serde(default)]
-    pub commits: Vec<LatexCommit>,
-    pub snapshot_seq: i64,
-    pub audit: AuditFields,
+const MAX_OWNED_ROOMS: u64 = 200;
+/// A Mongo document holds at most 16 MiB, so the history is bounded.
+const MAX_COMMITS: i32 = 50;
+const MAX_COMMIT_BYTES: usize = 256 * 1024;
+
+#[derive(Clone)]
+pub struct RoomAppState {
+    pub repo: MongoRepo<RoomDoc>,
+    pub hub: RoomHub,
+    pub outbox: Arc<dyn ed_persistence_postgres::OutboxStore>,
+    pub identity: IdentityClient,
+    pub revocations: Revocations,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LatexCommit {
+
+#[derive(Debug, Deserialize)]
+pub struct CreateRoomIn {
+    pub name: String,
+}
+
+/// The author is not part of the request: it is the signed-in user.
+#[derive(Debug, Deserialize)]
+pub struct CommitIn {
     pub id: String,
-    pub author: String,
     pub timestamp: i64,
     #[serde(rename = "latexContent")]
     pub latex_content: String,
     #[serde(rename = "annotationCount")]
     pub annotation_count: i64,
 }
-impl CollectionName for RoomDoc {
-    const COLLECTION: &'static str = "rooms";
-}
 
-#[derive(Clone)]
-pub struct RoomAppState {
-    pub repo: MongoRepo<RoomDoc>,
-    pub cache: Cache,
-    pub hub: RoomHub,
-    pub outbox: Arc<dyn ed_persistence_postgres::OutboxStore>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct CreateRoomIn {
-    pub name: String,
-    pub created_by: Uuid,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize)]
 pub struct RoomOut {
     pub id: Uuid,
     pub name: String,
     pub created_by: Uuid,
     pub version: u64,
-    #[serde(default)]
     pub latex_source: Option<String>,
-    #[serde(default)]
     pub commits: Vec<LatexCommit>,
+    pub role: Role,
 }
 
-impl From<&RoomDoc> for RoomOut {
-    fn from(d: &RoomDoc) -> Self {
+impl RoomOut {
+    fn new(doc: RoomDoc, role: Role) -> Self {
         Self {
-            id: Uuid::parse_str(&d.id).unwrap_or_else(|_| Uuid::nil()),
-            name: d.name.clone(),
-            created_by: Uuid::parse_str(&d.created_by).unwrap_or_else(|_| Uuid::nil()),
-            version: d.snapshot_seq as u64,
-            latex_source: d.latex_source.clone(),
-            commits: d.commits.clone(),
+            id: Uuid::parse_str(&doc.id).unwrap_or_else(|_| Uuid::nil()),
+            name: doc.name,
+            created_by: Uuid::parse_str(&doc.created_by).unwrap_or_else(|_| Uuid::nil()),
+            version: doc.snapshot_seq as u64,
+            latex_source: doc.latex_source,
+            commits: doc.commits,
+            role,
         }
     }
 }
 
-pub async fn list_rooms(State(state): State<RoomAppState>) -> Result<Json<Vec<RoomOut>>, AppError> {
-    if let Ok(Some(cached)) = state.cache.get::<Vec<RoomOut>>("rooms:list").await {
-        return Ok(Json(cached));
-    }
+pub async fn list_rooms(
+    State(state): State<RoomAppState>,
+    Extension(user): Extension<User>,
+) -> Result<Json<Vec<RoomOut>>, AppError> {
     let rooms: Vec<RoomDoc> = state
         .repo
         .collection()
-        .find(bson::doc! {})
+        .find(bson::doc! {
+            "members.user_id": user.id.to_string(),
+            "audit.is_deleted": { "$ne": true },
+        })
+        .sort(bson::doc! { "audit.created_at": -1 })
         .limit(200)
         .await
-        .map_err(|e| AppError::Internal(format!("mongo: {e}")))?
+        .map_err(db_error)?
         .try_collect()
         .await
-        .map_err(|e| AppError::Internal(format!("mongo: {e}")))?;
-    let out: Vec<RoomOut> = rooms.iter().map(RoomOut::from).collect();
-    if let Err(e) = state.cache.set_ex("rooms:list", &out, 15).await {
-        tracing::warn!(error = %e, "rooms:list cache set failed");
-    }
-    Ok(Json(out))
+        .map_err(db_error)?;
+    Ok(Json(
+        rooms
+            .into_iter()
+            .filter_map(|doc| {
+                let role = doc.role_of(user.id)?;
+                Some(RoomOut::new(doc, role))
+            })
+            .collect(),
+    ))
 }
 
 pub async fn create_room(
     State(state): State<RoomAppState>,
+    Extension(user): Extension<User>,
     Json(body): Json<CreateRoomIn>,
 ) -> Result<(StatusCode, Json<RoomOut>), AppError> {
-    let domain = Room::new(body.name, UserId::from(body.created_by))
-        .map_err(|e: DomainError| AppError::Validation(e.to_string()))?;
+    let domain = Room::new(body.name, UserId::from(user.id))?;
+    let owned = state
+        .repo
+        .collection()
+        .count_documents(bson::doc! {
+            "members": { "$elemMatch": { "user_id": user.id.to_string(), "role": "owner" } },
+            "audit.is_deleted": { "$ne": true },
+        })
+        .await
+        .map_err(db_error)?;
+    if owned >= MAX_OWNED_ROOMS {
+        return Err(AppError::Validation(format!(
+            "you already own {MAX_OWNED_ROOMS} rooms; delete some first"
+        )));
+    }
     let doc = RoomDoc {
         id: domain.id().to_string(),
         name: domain.name.clone(),
-        created_by: body.created_by.to_string(),
+        created_by: user.id.to_string(),
         latex_source: None,
         commits: Vec::new(),
         snapshot_seq: domain.audit.entity.version as i64,
         audit: AuditFields::new(),
+        members: vec![Member {
+            user_id: user.id.to_string(),
+            email: user.email,
+            role: Role::Owner,
+        }],
     };
-    state
-        .repo
-        .insert(&doc)
-        .await
-        .map_err(|e| AppError::Internal(format!("mongo: {e}")))?;
-    let _ = state.cache.delete("rooms:list").await;
-    Ok((StatusCode::CREATED, Json(RoomOut::from(&doc))))
+    state.repo.insert(&doc).await.map_err(db_error)?;
+    Ok((StatusCode::CREATED, Json(RoomOut::new(doc, Role::Owner))))
 }
 
 pub async fn commit_latex(
     State(state): State<RoomAppState>,
+    Extension(user): Extension<User>,
     Path(id): Path<Uuid>,
-    Json(commit): Json<LatexCommit>,
+    Json(input): Json<CommitIn>,
 ) -> Result<Json<RoomOut>, AppError> {
-    if commit.id.is_empty()
-        || commit.id.len() > 128
-        || commit.author.len() > 256
-        || commit.latex_content.len() > 1_048_576
-        || commit.annotation_count < 0
-    {
+    if input.id.is_empty() || input.id.len() > 128 || input.annotation_count < 0 {
         return Err(AppError::Validation("invalid commit".into()));
     }
-    let value = bson::to_bson(&commit)
-        .map_err(|e| AppError::Internal(format!("commit serialization: {e}")))?;
-    state.repo.collection().update_one(
-        bson::doc! { "_id": id.to_string(), "commits.id": { "$ne": &commit.id } },
-        bson::doc! { "$set": { "latex_source": &commit.latex_content }, "$push": { "commits": value }, "$inc": { "snapshot_seq": 1 } },
-    ).await.map_err(|e| AppError::Internal(format!("mongo: {e}")))?;
-    let doc = state
+    if input.latex_content.len() > MAX_COMMIT_BYTES {
+        return Err(AppError::Validation(
+            "the document is larger than 256 KiB and cannot be committed".into(),
+        ));
+    }
+    require_member(&state.repo, id, user.id).await?;
+    let commit = LatexCommit {
+        id: input.id,
+        author: user.email,
+        timestamp: input.timestamp,
+        latex_content: input.latex_content,
+        annotation_count: input.annotation_count,
+    };
+    let value = bson::to_bson(&commit).map_err(db_error)?;
+    let mut filter = visible_to(id, user.id);
+    filter.insert("commits.id", bson::doc! { "$ne": &commit.id });
+    state
         .repo
         .collection()
-        .find_one(bson::doc! { "_id": id.to_string() })
+        .update_one(
+            filter,
+            bson::doc! {
+                "$set": { "latex_source": &commit.latex_content },
+                "$push": { "commits": { "$each": [value], "$slice": -MAX_COMMITS } },
+                "$inc": { "snapshot_seq": 1_i64 },
+            },
+        )
         .await
-        .map_err(|e| AppError::Internal(format!("mongo: {e}")))?
-        .ok_or(AppError::NotFound)?;
-    let _ = state.cache.delete("rooms:list").await;
-    Ok(Json(RoomOut::from(&doc)))
+        .map_err(db_error)?;
+    let (doc, role) = require_member(&state.repo, id, user.id).await?;
+    Ok(Json(RoomOut::new(doc, role)))
 }
 
 pub async fn get_room(
     State(state): State<RoomAppState>,
+    Extension(user): Extension<User>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<RoomOut>, AppError> {
-    let doc = state
-        .repo
-        .collection()
-        .find_one(bson::doc! { "_id": id.to_string() })
-        .await
-        .map_err(|e| AppError::Internal(format!("mongo: {e}")))?
-        .ok_or(AppError::NotFound)?;
-    Ok(Json(RoomOut::from(&doc)))
+    let (doc, role) = require_member(&state.repo, id, user.id).await?;
+    Ok(Json(RoomOut::new(doc, role)))
 }
 
 pub async fn delete_room(
     State(state): State<RoomAppState>,
+    Extension(user): Extension<User>,
     Path(id): Path<Uuid>,
-) -> Result<impl IntoResponse, AppError> {
-    let exists = state
-        .repo
-        .collection()
-        .find_one(bson::doc! { "_id": id.to_string() })
-        .await
-        .map_err(|e| AppError::Internal(format!("mongo: {e}")))?;
-    if exists.is_none() {
-        return Err(AppError::NotFound);
-    }
+) -> Result<StatusCode, AppError> {
+    require_owner(&state.repo, id, user.id).await?;
+    let now = bson::to_bson(&Utc::now()).map_err(db_error)?;
     state
         .repo
-        .soft_delete(&id.to_string())
+        .collection()
+        .update_one(
+            visible_to(id, user.id),
+            bson::doc! { "$set": {
+                "audit.is_deleted": true,
+                "audit.deleted_at": now.clone(),
+                "audit.updated_at": now,
+            } },
+        )
         .await
-        .map_err(|e| AppError::Internal(format!("mongo: {e}")))?;
-    let _ = state.cache.delete("rooms:list").await;
+        .map_err(db_error)?;
+    state.revocations.revoke(id, None);
     Ok(StatusCode::NO_CONTENT)
 }

@@ -113,8 +113,11 @@ export function useWorkspaceNavigation() {
       writeLocation(`/doc/${docId}`, 'doc');
     } else if (mode === 'doc' && docId && window.location.pathname !== `/doc/${docId}`) {
       writeLocation(`/doc/${docId}`, 'doc');
+    } else if (mode === 'doc' && !docId) {
+      // The open document went away, for example because access was removed.
+      openRoot('doc-cabinet');
     }
-  }, [docId, mode, loading, writeLocation]);
+  }, [docId, mode, loading, writeLocation, openRoot]);
 
   useEffect(() => {
     if (restoring.current || loading || mode !== 'room') return;

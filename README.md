@@ -6,10 +6,10 @@ architecture with reusable Rust crates, four Rust services, a Rust
 gateway, and a Docker-first local stack. Everything from the SPA to the
 last backing service is Rust.
 
-> **TL;DR** -- `docker compose -f infra/docker-compose.yml up` brings up the
-> whole stack. Frontend on http://localhost:5173, gateway on
-> http://localhost:8080, RabbitMQ management UI on http://localhost:15672
-> (local management login `ed` / `ed`).
+> **TL;DR** -- run `sh infra/gen-env.sh` once (PowerShell:
+> `.\infra\gen-env.ps1`), then
+> `docker compose -f infra/docker-compose.yml up`. The editor is at
+> http://localhost:5173.
 
 ---
 
@@ -25,7 +25,7 @@ last backing service is Rust.
                                   │  gateway       (Rust · axum)│
                                   │  auth · reverse-proxy · WS  │
                                   │  rate-limit · idempotency   │
-                                  │  correlation · SSE fanout   │
+                                  │  correlation                │
                                   └──────┬───┬────────┬──────────┘
                                          │   │        │
                 ┌────────────────────────┘   │        └────────────────────────┐
@@ -47,8 +47,8 @@ last backing service is Rust.
 
 - **`packages/`** -- 9 reusable Rust crates (the "DULL" services).
 - **`backend/`** -- room, document, LaTeX, and identity services.
-- **`gateway/`** -- Rust (axum): auth issuer, reverse-proxy, WS proxy, rate-limit, idempotency, SSE fanout.
-- **`infra/`** -- docker-compose, Dockerfiles, RabbitMQ topology, `.env`.
+- **`gateway/`** -- Rust (axum): browser sessions, reverse-proxy, WS proxy, rate-limit, idempotency.
+- **`infra/`** -- docker-compose, Dockerfiles, secret generation.
 - **`frontend/`** -- account and editor UI, with same-origin requests to the gateway.
 
 The detailed design lives in **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)**.
@@ -66,7 +66,7 @@ Document-editor/
 │   ├── contracts/              # ed-contracts    -- wire types, topics, events
 │   ├── errors/                 # ed-errors       -- AppError + ProblemDetails
 │   ├── observability/          # ed-observability-- tracing + correlation
-│   ├── auth/                   # ed-auth         -- JWT + CurrentUser
+│   ├── auth/                   # ed-auth         -- internal tokens + revocation
 │   ├── cache/                  # ed-cache        -- Redis + RateLimiter
 │   ├── persistence-postgres/   # ed-...          -- sqlx + outbox + RowStamp
 │   ├── persistence-mongo/      # ed-...          -- MongoDB conventions
@@ -78,12 +78,12 @@ Document-editor/
 │   └── identity-service/       # email/password accounts and PostgreSQL migrations
 ├── gateway/                    # Rust API gateway (axum)
 │   ├── src/{config,error,state,security,auth,proxy,ws,
-│   │       middleware,realtime,health,app}.rs
+│   │       middleware,health,app}.rs
 │   └── tests/auth.rs
 ├── infra/
 │   ├── docker-compose.yml      # the full local stack
 │   ├── docker/Dockerfile.rust-service  # shared for all Rust services + gateway
-│   └── docker/rabbit/{definitions.json,rabbitmq.conf}
+│   └── gen-env.{sh,ps1}        # writes infra/.env with random secrets
 ├── frontend/                   # Vite + React
 ├── docs/
 │   ├── ARCHITECTURE.md
@@ -104,15 +104,17 @@ Prerequisites: **Docker** (with Compose v2) and **~8 GB of free RAM**.
 git clone https://github.com/DimonBel/Document-editor
 cd Document-editor
 
-# 2. Build and bring up the whole stack
+# 2. Write random secrets to infra/.env (once)
+sh infra/gen-env.sh        # PowerShell: .\infra\gen-env.ps1
+
+# 3. Build and bring up the whole stack
 docker compose -f infra/docker-compose.yml up -d --build --wait
 
-# 3. Tail logs
+# 4. Tail logs
 docker compose -f infra/docker-compose.yml logs -f
 
-# 4. Verify
-curl http://localhost:8080/healthz                                  # gateway
-curl -u ed:ed http://localhost:15672/api/overview                   # RabbitMQ API
+# 5. Verify
+curl http://localhost:8080/healthz
 ```
 
 Open [Document Editor](http://localhost:5173) and select **Create account**.
@@ -123,6 +125,10 @@ Identity stores accounts and Argon2id password hashes in its own PostgreSQL
 schema. The gateway manages browser sessions in Redis and exposes the
 registration and sign-in routes through the editor's origin. No mail service is
 required.
+
+A document or room is visible only to the person who created it and to the
+people they invite by email with **Share**. Documents and rooms created before
+this rule have no owner and are not shown to anyone.
 
 To use a different browser port, set `EDITOR_PORT` and the corresponding
 `EDITOR_ORIGIN` in `infra/.env`. For example, use `EDITOR_PORT=5180` and
@@ -150,10 +156,10 @@ docker compose -f infra/docker-compose.yml down -v
 | `doc-service`    | 8080          | --        | Reachable via the gateway                  |
 | `latex-service`  | 8080          | --        | Reachable via the gateway                  |
 | `identity-service` | 8080        | --        | Accounts and password verification for the gateway |
-| `postgres`       | 5432          | --        | Internal database (`ed / ed`)             |
+| `postgres`       | 5432          | --        | Internal database `ed`                    |
 | `mongo`          | 27017         | --        | Internal database `ed`                    |
 | `redis`          | 6379          | --        | Internal cache/rate-limit                 |
-| `rabbit`         | 5672          | --        | Internal AMQP; UI on 127.0.0.1:15672     |
+| `rabbit`         | 5672          | --        | Internal AMQP                              |
 
 ---
 
@@ -185,7 +191,7 @@ For the **gateway**:
 
 ```bash
 cargo run -p gateway    # builds + runs on :8080 with auto-reload via cargo-watch
-cargo test -p gateway   # 13 unit tests (auth, JWT, status codes, ProblemDetails)
+cargo test -p gateway
 ```
 
 ---
@@ -198,7 +204,7 @@ cargo test -p gateway   # 13 unit tests (auth, JWT, status codes, ProblemDetails
 | `ed-contracts`             | Wire types: envelope, topic catalog, event payloads      | `EventMessage<T>`, `Topics`, `events::*`        |
 | `ed-errors`                | `AppError` -> RFC-7807 ProblemDetails                    | `AppError`, `ProblemDetails`                    |
 | `ed-observability`         | `tracing` + correlation + OTel plumbing                  | `init_tracing`, `correlation::*`                |
-| `ed-auth`                  | JWT verifier + `CurrentUser` extractor + scope parsing   | `JwtVerifier`, `CurrentUser`, `Role`, `Scope`   |
+| `ed-auth`                  | Tokens between services, user lookup, access revocation  | `require_user`, `User`, `Revocations`           |
 | `ed-cache`                 | `deadpool-redis` + token-bucket rate limiter + sessions  | `Cache`, `RateLimiter`, `Session`               |
 | `ed-persistence-postgres`  | sqlx + outbox table + RowStamp + migrations              | `PlatformDb`, `OutboxStore`, `make_outbox`      |
 | `ed-persistence-mongo`     | MongoDB driver + conventions + `MongoRepo<T>`            | `MongoDb`, `MongoRepo<T>`, `AuditFields`        |
@@ -227,20 +233,8 @@ errors  domain  contracts  observability
 
 ## RabbitMQ topology
 
-Declared by `infra/docker/rabbit/definitions.json`, applied at broker start.
-
-| Exchange          | Type   | Purpose                              |
-|-------------------|--------|--------------------------------------|
-| `ed.events`       | topic  | All domain events                    |
-| `ed.events.dlx`   | topic  | Dead-letter exchange                 |
-
-| Queue                  | Bindings                  | Consumer                |
-|------------------------|---------------------------|-------------------------|
-| `ed.room-service`      | `room.*`                  | `room-service`          |
-| `ed.doc-service`       | `document.*`              | `doc-service`           |
-| `ed.latex-service`     | `latex.*`                 | `latex-service`         |
-| `ed.audit`             | `#.audit.recorded`        | (audit consumer, future)|
-| `ed.realtime-gateway`  | `*`                       | `gateway` (SSE fanout)  |
+Services publish to the durable topic exchange `ed.events`, which they declare
+themselves. Nothing subscribes yet, so the broker discards the events.
 
 Routing-key convention: **`<bounded-context>.<aggregate>.<event>`** --
 e.g. `room.created`, `document.commit_recorded`,
@@ -256,18 +250,22 @@ on `OutboxMessage.Id`.
 
 ## Configuration
 
-| Variable                       | Used by         | Default                                |
-|--------------------------------|-----------------|----------------------------------------|
-| `DATABASE_URL`                 | Rust services   | `postgres://ed:ed@localhost:5432/ed`   |
-| `MONGO_URL`                    | Rust services   | `mongodb://localhost:27017/ed`         |
-| `REDIS_URL`                    | Rust + gateway  | `redis://localhost:6379`               |
-| `RABBITMQ_URL`                 | Rust + gateway  | `amqp://guest:guest@localhost:5672/`   |
-| `JWT_ISSUER`                   | gateway         | `ed-gateway`                           |
-| `JWT_AUDIENCE`                 | gateway         | `ed-services`                          |
-| `INTERNAL_SERVICE_TOKEN_SECRET`| gateway         | `changeme` (override in production)     |
-| `RUST_LOG`                     | Rust services   | `info,<crate>=debug,tower_http=info`   |
+The Compose stack reads `infra/.env` (written by `gen-env`). To run a service
+by hand, set these yourself:
 
-A full template lives at `infra/.env.example`.
+| Variable                        | Used by                                   |
+|---------------------------------|-------------------------------------------|
+| `DATABASE_URL`                  | room, document, LaTeX, identity services  |
+| `MONGO_URL`                     | room service                              |
+| `REDIS_URL`                     | gateway, LaTeX service                    |
+| `RABBITMQ_URL`                  | room, document, LaTeX services            |
+| `INTERNAL_SERVICE_TOKEN_SECRET` | every service; at least 32 characters     |
+| `IDENTITY_SERVICE_URL`          | gateway, room and document services       |
+| `EDITOR_ORIGIN`                 | gateway                                   |
+| `GATEWAY_TRUST_PROXY`           | gateway, behind a proxy that sets `X-Forwarded-For` |
+| `RUST_LOG`                      | every service                             |
+
+See `infra/.env.example`.
 
 ---
 
@@ -277,10 +275,9 @@ A full template lives at `infra/.env.example`.
 - **Restart one service**: `docker compose -f infra/docker-compose.yml restart <service>`
 - **Rebuild one service**: `docker compose -f infra/docker-compose.yml build <service>`
 - **Reset all state**: `docker compose -f infra/docker-compose.yml down -v`
-- **Open RabbitMQ management UI**: http://127.0.0.1:15672 (`room-service`/`ed`)
-- **Open Postgres**: `psql -h localhost -U ed ed`  (password `ed`)
-- **Open Mongo**: `mongosh "mongodb://localhost:27017/ed"`
-- **Open Redis**: `redis-cli`
+- **Open Postgres**: `docker compose -f infra/docker-compose.yml exec postgres psql -U ed ed`
+- **Open Mongo**: `docker compose -f infra/docker-compose.yml exec mongo mongosh -u ed -p` (password in `infra/.env`)
+- **Open Redis**: `docker compose -f infra/docker-compose.yml exec redis redis-cli` (then `AUTH` with the password in `infra/.env`)
 
 ---
 

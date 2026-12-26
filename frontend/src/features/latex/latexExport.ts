@@ -1,4 +1,16 @@
+import DOMPurify from 'dompurify';
 import { compileLaTeX } from '../../core/api/latexApi';
+
+/** Wraps the preview's markup in a document styled like the preview itself. */
+function printDocument(body: string): string {
+  const assets = `${import.meta.env.BASE_URL}preview/`.replace(/\/+/g, '/');
+  // The frame that produced this markup is untrusted, so sanitize it again.
+  const clean = DOMPurify.sanitize(body);
+  return `<!DOCTYPE html><html><head><meta charset="UTF-8">
+<link rel="stylesheet" href="${assets}vendor/katex.min.css">
+<link rel="stylesheet" href="${assets}preview.css">
+</head><body>${clean}</body></html>`;
+}
 
 export async function renderBrowserPdf(html: string): Promise<void> {
   const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
@@ -7,7 +19,7 @@ export async function renderBrowserPdf(html: string): Promise<void> {
   ]);
   const hidden = document.createElement('iframe');
   hidden.style.cssText = 'position:fixed;left:-9999px;top:0;width:820px;height:1px;border:none;visibility:hidden';
-  hidden.setAttribute('sandbox', 'allow-scripts allow-same-origin');
+  hidden.setAttribute('sandbox', 'allow-same-origin');
   document.body.appendChild(hidden);
 
   try {
@@ -17,11 +29,13 @@ export async function renderBrowserPdf(html: string): Promise<void> {
         window.clearTimeout(timer);
         resolve();
       };
-      hidden.srcdoc = html;
+      hidden.srcdoc = printDocument(html);
     });
-    await new Promise((resolve) => setTimeout(resolve, 800));
     const document = hidden.contentDocument;
     if (!document) throw new Error('Sandbox iframe produced no document');
+    // MathML is KaTeX's screen-reader copy; on a canvas it would print twice.
+    document.querySelectorAll('.katex-mathml').forEach((node) => node.remove());
+    await document.fonts.ready;
     const body = document.body;
     body.style.margin = '0';
     const fullHeight = body.scrollHeight;

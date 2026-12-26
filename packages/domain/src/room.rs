@@ -1,6 +1,7 @@
 use crate::entity::AuditableEntity;
-use crate::error::{DomainError, DomainResult};
+use crate::error::DomainResult;
 use crate::ids::{RoomId, UserId};
+use crate::name::validate_name;
 use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Room {
@@ -13,16 +14,10 @@ pub struct Room {
 }
 impl Room {
     pub fn new(name: String, created_by: UserId) -> DomainResult<Self> {
-        let n = name.trim();
-        if n.is_empty() {
-            return Err(DomainError::Validation("name empty".into()));
-        }
-        if n.len() > 128 {
-            return Err(DomainError::Validation("name too long".into()));
-        }
+        let name = validate_name(&name, "name")?;
         Ok(Self {
             audit: AuditableEntity::new(RoomId::new()),
-            name: n.to_string(),
+            name,
             created_by,
             latex_source: None,
             snapshot_seq: 0,
@@ -32,11 +27,7 @@ impl Room {
         self.audit.entity.id
     }
     pub fn rename(&mut self, new_name: String) -> DomainResult<()> {
-        let n = new_name.trim();
-        if n.is_empty() {
-            return Err(DomainError::Validation("name empty".into()));
-        }
-        self.name = n.to_string();
+        self.name = validate_name(&new_name, "name")?;
         self.audit.entity.version += 1;
         Ok(())
     }

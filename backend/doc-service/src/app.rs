@@ -5,7 +5,7 @@
 //! them to the Postgres outbox. Background relay publishes to RabbitMQ.
 
 use axum::{extract::State, http::StatusCode, routing::get, Router};
-use ed_cache::Cache;
+use ed_auth::{IdentityClient, Revocations, ServiceAuth};
 use ed_messaging_rabbitmq::{IEventBus, OutboxRelayService};
 use sqlx::PgPool;
 use std::net::SocketAddr;
@@ -16,6 +16,7 @@ use crate::config::Config;
 use crate::handlers::{
     create_document, delete_document, get_document, list_documents, update_document,
 };
+use crate::members::{add_member, list_members, remove_member};
 use crate::ws::ws_handler;
 use crate::ws::DocHub;
 use ed_persistence_postgres::{EfOutboxStore, OutboxStore};
@@ -23,7 +24,8 @@ use ed_persistence_postgres::{EfOutboxStore, OutboxStore};
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
-    pub cache: Cache,
+    pub identity: IdentityClient,
+    pub revocations: Revocations,
     pub outbox: Arc<dyn OutboxStore>,
     pub event_bus: Arc<dyn IEventBus>,
     pub relay: Arc<OutboxRelayService>,
@@ -43,9 +45,6 @@ pub async fn run() -> anyhow::Result<()> {
         .map_err(|e| anyhow::anyhow!("migration failed: {e}"))?;
 
     let outbox: Arc<dyn OutboxStore> = Arc::new(EfOutboxStore { pool: pool.clone() });
-    let redis = deadpool_redis::Config::from_url(&cfg.redis_url)
-        .create_pool(Some(deadpool_redis::Runtime::Tokio1))?;
-    let cache = Cache::new(redis);
 
     let event_bus = ed_messaging_rabbitmq::RabbitEventBus::connect(
         &cfg.rabbit_url,
@@ -71,24 +70,17 @@ pub async fn run() -> anyhow::Result<()> {
 
     let app = AppState {
         pool: pool.clone(),
-        cache,
+        identity: IdentityClient::new(&cfg.identity_url, &cfg.internal_secret)?,
+        revocations: Revocations::default(),
         outbox: Arc::clone(&outbox),
         event_bus: Arc::clone(&event_bus),
         relay: Arc::clone(&relay),
         hub: DocHub::default(),
     };
 
-    // Issue #217: enforce internal-JWT auth on every non-healthz route.
-    let internal_secret =
-        std::env::var("INTERNAL_SERVICE_TOKEN_SECRET").unwrap_or_else(|_| "dev-only-secret".into());
-    let verifier = Arc::new(ed_auth::JwtVerifier::new_from_secret(
-        internal_secret.as_bytes(),
-        "ed-gateway",
-        "internal",
-    ));
-
-    let router = Router::new()
-        .route("/healthz", get(healthz))
+    // Issue #217: every route except the health check needs a gateway token
+    // naming the user.
+    let protected = Router::new()
         .route("/api/documents", get(list_documents).post(create_document))
         // Issue #222: register the previously-orphaned update handler on PUT.
         .route(
@@ -97,12 +89,24 @@ pub async fn run() -> anyhow::Result<()> {
                 .put(update_document)
                 .delete(delete_document),
         )
+        .route(
+            "/api/documents/:id/members",
+            get(list_members).post(add_member),
+        )
+        .route(
+            "/api/documents/:id/members/:user_id",
+            axum::routing::delete(remove_member),
+        )
         .route("/api/v1/doc-service/ws/doc/:id", get(ws_handler))
-        .with_state(app.clone())
-        .layer(axum::middleware::from_fn_with_state(
-            verifier.clone(),
-            crate::auth::require_internal_auth,
-        ))
+        .route_layer(axum::middleware::from_fn_with_state(
+            ServiceAuth::new(cfg.internal_secret.clone()),
+            ed_auth::require_user,
+        ));
+
+    let router = Router::new()
+        .route("/healthz", get(healthz))
+        .merge(protected)
+        .with_state(app)
         .layer(TraceLayer::new_for_http());
 
     let addr: SocketAddr = format!("{}:{}", cfg.host, cfg.port).parse()?;
@@ -115,9 +119,6 @@ pub async fn run() -> anyhow::Result<()> {
 async fn healthz(State(app): State<AppState>) -> (StatusCode, &'static str) {
     if sqlx::query("SELECT 1").execute(&app.pool).await.is_err() {
         return (StatusCode::SERVICE_UNAVAILABLE, "postgres unavailable");
-    }
-    if app.cache.ping().await.is_err() {
-        return (StatusCode::SERVICE_UNAVAILABLE, "redis unavailable");
     }
     if !app.event_bus.is_healthy().await {
         return (StatusCode::SERVICE_UNAVAILABLE, "rabbitmq unavailable");

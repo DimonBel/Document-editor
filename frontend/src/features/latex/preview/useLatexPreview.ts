@@ -13,9 +13,8 @@ export function useLatexPreview(source: string) {
 
   useEffect(() => {
     const handler = async (e: MessageEvent) => {
-      // Defence in depth: only accept messages from our own origin
-      // (the preview iframe is same-origin and verified by the receiver).
-      if (e.origin !== window.location.origin || e.source !== iframeRef.current?.contentWindow) return;
+      // The sandboxed frame has an opaque origin, so identify it by window.
+      if (!iframeRef.current || e.source !== iframeRef.current.contentWindow) return;
       if (e.data?.type === 'ltx-ready') {
         iframeReady.current = true;
       } else if (e.data?.type === 'ltx-ok') {
@@ -42,7 +41,8 @@ export function useLatexPreview(source: string) {
     setHasCompiled(true);
     const iframe = iframeRef.current;
     if (iframe?.contentWindow) {
-      iframe.contentWindow.postMessage({ type: 'ltx-compile', src: source }, window.location.origin);
+      // An opaque origin cannot be named; the frame is ours and gets only the source.
+      iframe.contentWindow.postMessage({ type: 'ltx-compile', src: source }, '*');
     }
   }, [source, status]);
 

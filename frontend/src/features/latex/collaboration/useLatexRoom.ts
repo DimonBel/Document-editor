@@ -3,14 +3,12 @@ import { message } from 'antd';
 import { nanoid } from 'nanoid';
 import { useLatexStore } from '../../../store/latexStore';
 import { useLatexCollab } from '../../collaboration/useLatexCollab';
-import { useAccount } from '../../account/accountContext';
 import { roomsApi } from '../../../core/api/roomsApi';
 import type { RoomInfo } from '../../../types';
 import type { LatexStatus } from '../preview/useLatexPreview';
 
 export function useLatexRoom(source: string, setSource: Dispatch<SetStateAction<string>>,
   setStatus: Dispatch<SetStateAction<LatexStatus>>, setHasCompiled: Dispatch<SetStateAction<boolean>>) {
-  const { id: accountId } = useAccount();
   const [showRoomModal, setShowRoomModal] = useState(false);
   const [showCommitModal, setShowCommitModal] = useState(false);
   const [roomName, setRoomName] = useState('');
@@ -72,7 +70,7 @@ export function useLatexRoom(source: string, setSource: Dispatch<SetStateAction<
       return;
     }
     try {
-      const room = await roomsApi.create(roomName.trim(), accountId);
+      const room = await roomsApi.create(roomName.trim());
       joinLatexRoom(room.id, room.name);
       setRoomName('');
       setShowRoomModal(false);

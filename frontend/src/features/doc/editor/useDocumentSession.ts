@@ -1,6 +1,7 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import DOMPurify from 'dompurify';
 import { connectEditorSocket, readEditorOperation, sendEditorOperation } from '../../../core/ws/serviceSocket';
+import { handleFinalClose } from '../../../core/ws/socketClose';
 import { useDocStore } from '../../../store/docStore';
 
 function sanitizeHtml(html: string): string {
@@ -70,9 +71,10 @@ export function useDocumentSession(editorRef: RefObject<HTMLDivElement>) {
           contentRef.current = data.content;
           setContent(data.content);
         };
-        ws.onclose = () => {
+        ws.onclose = (event) => {
           if (!isMounted) return;
           useDocStore.getState().setConnected(false);
+          if (handleFinalClose(event, () => useDocStore.getState().leaveDoc())) return;
           reconnectTimeoutRef.current = setTimeout(() => {
             if (isMounted) connect();
           }, 2000);

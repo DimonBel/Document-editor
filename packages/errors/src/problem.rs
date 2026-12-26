@@ -17,17 +17,49 @@ impl ProblemDetails {
             AppError::Infra(_) => "Infrastructure error",
             AppError::Broker(_) => "Broker error",
             AppError::Auth(_) => "Unauthorized",
+            AppError::Forbidden(_) => "Forbidden",
+            AppError::Busy(_) => "Too busy",
             AppError::Validation(_) => "Validation failed",
             AppError::NotFound => "Not found",
             AppError::Internal(_) => "Internal server error",
         }
         .to_string();
+        // Server-side failures are logged, never described to the caller: the
+        // message can contain database or broker internals.
+        let detail = match err {
+            AppError::Infra(_) | AppError::Broker(_) | AppError::Internal(_) => None,
+            AppError::Validation(message)
+            | AppError::Auth(message)
+            | AppError::Forbidden(message)
+            | AppError::Busy(message) => Some(message.clone()),
+            AppError::Domain(ed_domain::DomainError::Validation(message)) => Some(message.clone()),
+            AppError::Domain(error) => Some(error.to_string()),
+            AppError::NotFound => Some("not found".to_string()),
+        };
         Self {
             kind: format!("about:blank#{status}"),
             title,
             status,
-            detail: Some(err.to_string()),
+            detail,
             instance,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn internal_errors_are_not_described_to_the_caller() {
+        let error = AppError::Internal("pg: password authentication failed".into());
+        assert_eq!(ProblemDetails::from_app(&error, None).detail, None);
+    }
+
+    #[test]
+    fn validation_errors_keep_their_message() {
+        let error = AppError::Validation("title is too long".into());
+        let problem = ProblemDetails::from_app(&error, None);
+        assert_eq!(problem.detail.as_deref(), Some("title is too long"));
     }
 }

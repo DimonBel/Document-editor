@@ -13,7 +13,7 @@ fn room_rejects_empty_name() {
 
 #[test]
 fn room_rejects_overly_long_name() {
-    let long = "x".repeat(200);
+    let long = "x".repeat(ed_domain::MAX_NAME_CHARS + 1);
     let res = Room::new(long, UserId::new());
     assert!(matches!(res, Err(DomainError::Validation(_))));
 }

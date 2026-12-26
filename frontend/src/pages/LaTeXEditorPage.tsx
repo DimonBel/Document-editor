@@ -1,6 +1,6 @@
 import { useState, useCallback, useRef } from 'react';
 import { Button, Tooltip, Avatar, Tag, Dropdown, Drawer, Tabs, type MenuProps } from 'antd';
-import { PlayCircleOutlined, LoadingOutlined, TeamOutlined, SaveOutlined, FilePdfOutlined, FileWordOutlined, FileTextOutlined, DownOutlined, DownloadOutlined, UnorderedListOutlined } from '@ant-design/icons';
+import { PlayCircleOutlined, LoadingOutlined, TeamOutlined, SaveOutlined, FilePdfOutlined, FileWordOutlined, FileTextOutlined, DownOutlined, DownloadOutlined, UnorderedListOutlined, ShareAltOutlined } from '@ant-design/icons';
 import { EditorView } from '@codemirror/view';
 import { useLatexExport } from '../features/latex/workspace/useLatexExport';
 import { useLatexPreview } from '../features/latex/preview/useLatexPreview';
@@ -10,6 +10,7 @@ import { LatexRoomDialogs } from '../features/latex/collaboration/LatexRoomDialo
 import { useLatexRoom } from '../features/latex/collaboration/useLatexRoom';
 import { OutlinePanel } from '../features/latex/OutlinePanel';
 import { TEMPLATES } from '../features/latex/editor/templates';
+import { ShareDialog } from '../features/sharing/ShareDialog';
 import { LatexSourcePanel } from '../features/latex/editor/LatexSourcePanel';
 import '../styles/latex/editor.css';
 import '../styles/latex/preview.css';
@@ -22,6 +23,7 @@ export function LaTeXEditorPage({ onBack }: { onBack: () => void }) {
   const cmViewRef = useRef<EditorView | null>(null);
   const { workspaceRef, editorRatio, mobileView, setMobileView, startResize, endResize, onDividerKeyDown } = usePaneLayout();
   const [outlineOpen, setOutlineOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
 
   const { roomId, currentRoomName, clientName, elements, connected, remoteUsersList,
     showRoomModal, setShowRoomModal, showCommitModal, setShowCommitModal, roomName, setRoomName,
@@ -154,6 +156,12 @@ export function LaTeXEditorPage({ onBack }: { onBack: () => void }) {
           </Tooltip>
 
           {roomId && (
+            <Button icon={<ShareAltOutlined />} onClick={() => setShareOpen(true)} aria-label="Share room">
+              <span className="ltx-btn-label">Share</span>
+            </Button>
+          )}
+
+          {roomId && (
             <Tooltip title="Commit all changes">
               <Button
                 icon={<SaveOutlined />}
@@ -262,6 +270,10 @@ export function LaTeXEditorPage({ onBack }: { onBack: () => void }) {
           }}
         />
       </Drawer>
+
+      {roomId && (
+        <ShareDialog kind="room" id={roomId} open={shareOpen} onClose={() => setShareOpen(false)} />
+      )}
 
       <LatexRoomDialogs
         showRoomModal={showRoomModal} setShowRoomModal={setShowRoomModal}

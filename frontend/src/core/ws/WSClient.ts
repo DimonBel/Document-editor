@@ -1,4 +1,3 @@
-import { connectEditorSocket, readEditorOperation, sendEditorOperation } from './serviceSocket';
 // Lightweight WebSocket client with:
 //  - exponential-backoff reconnect (issue #151: never lose a write)
 //  - bounded offline write queue (issue #151: edits during reconnect
@@ -9,11 +8,16 @@ import { connectEditorSocket, readEditorOperation, sendEditorOperation } from '.
 //    don't leak memory when the user navigates away
 //
 
+import { connectEditorSocket, readEditorOperation, sendEditorOperation } from './serviceSocket';
+import { handleFinalClose } from './socketClose';
+
 interface WSHandlers {
   onOpen?: () => void;
   onClose?: () => void;
   onMessage?: (data: CollabMessage) => void;
   onError?: (e: Event) => void;
+  /** Called when the signed-in user may no longer open this room. */
+  onAccessRemoved?: () => void;
   /** Called when a previously-queued write was discarded (queue overflow). */
   onDropQueued?: (dropped: CollabMessage) => void;
 }
@@ -86,9 +90,10 @@ export class WSClient {
       void this.drain();
     };
 
-    ws.onclose = () => {
+    ws.onclose = (event) => {
       if (this.destroyed) return;
       this.handlers.onClose?.();
+      if (handleFinalClose(event, () => this.handlers.onAccessRemoved?.())) return;
       const delay = this.retryDelay;
       this.retryDelay = nextDelay(this.retryDelay);
       this.reconnectTimer = setTimeout(() => this.connect(), delay);

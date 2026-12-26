@@ -6,11 +6,14 @@
 
 use axum::{
     extract::{
-        ws::{Message, WebSocket, WebSocketUpgrade},
+        ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
         Path, State,
     },
     response::Response,
+    Extension,
 };
+use ed_auth::User;
+use ed_errors::AppError;
 use futures_util::{SinkExt, StreamExt};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -18,7 +21,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 
-use crate::app::AppState;
+use crate::{access::require_member, app::AppState};
+
+/// Close code telling the client that its access was taken away.
+const ACCESS_REMOVED: u16 = 4403;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -63,15 +69,18 @@ impl DocHub {
 
 pub async fn ws_handler(
     State(state): State<AppState>,
-    Path(doc_id): Path<String>,
+    Extension(user): Extension<User>,
+    Path(document_id): Path<uuid::Uuid>,
     ws: WebSocketUpgrade,
-) -> Response {
+) -> Result<Response, AppError> {
+    let revoked = state.revocations.watch(document_id, user.id);
+    require_member(&state.pool, document_id, user.id).await?;
     let hub = state.hub.clone();
     let outbox = state.outbox.clone();
     let pool = state.pool.clone();
-    ws.on_upgrade(move |socket| async move {
-        run(socket, hub, outbox, pool, doc_id).await;
-    })
+    Ok(ws.on_upgrade(move |socket| async move {
+        run(socket, hub, outbox, pool, document_id, revoked).await;
+    }))
 }
 
 async fn run(
@@ -79,11 +88,10 @@ async fn run(
     hub: DocHub,
     outbox: Arc<dyn ed_persistence_postgres::OutboxStore>,
     pool: sqlx::PgPool,
-    doc_id: String,
+    document_id: uuid::Uuid,
+    revoked: impl std::future::Future<Output = ()>,
 ) {
-    let Ok(document_id) = uuid::Uuid::parse_str(&doc_id) else {
-        return;
-    };
+    let doc_id = document_id.to_string();
     let (out_tx, mut out_rx) = unbounded_channel::<WsFrame>();
     {
         let _guard = hub.content_lock.lock().await;
@@ -110,9 +118,15 @@ async fn run(
     }
 
     let (mut ws_tx, mut ws_rx) = socket.split();
+    tokio::pin!(revoked);
 
     loop {
         let msg = tokio::select! {
+            () = &mut revoked => {
+                let close = CloseFrame { code: ACCESS_REMOVED, reason: "access removed".into() };
+                let _ = ws_tx.send(Message::Close(Some(close))).await;
+                break;
+            }
             Some(frame) = out_rx.recv() => {
                 let text = match serde_json::to_string(&frame) { Ok(s) => s, Err(_) => continue };
                 if ws_tx.send(Message::Text(text)).await.is_err() { break; }

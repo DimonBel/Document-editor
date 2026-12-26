@@ -43,7 +43,7 @@ export function useLatexExport(source: string, iframeRef: RefObject<HTMLIFrameEl
           reject(new Error('Export cancelled'));
         };
         function receive(event: MessageEvent) {
-          if (event.origin !== window.location.origin || event.source !== target || event.data?.requestId !== requestId) return;
+          if (event.source !== target || event.data?.requestId !== requestId) return;
           if (event.data.type !== 'ltx-export-html' && event.data.type !== 'ltx-export-error') return;
           cleanup();
           if (event.data.type === 'ltx-export-error') reject(new Error(event.data.msg));
@@ -51,7 +51,7 @@ export function useLatexExport(source: string, iframeRef: RefObject<HTMLIFrameEl
         }
         window.addEventListener('message', receive);
         try {
-          target.postMessage({ type: 'ltx-export-html', src: source, requestId }, window.location.origin);
+          target.postMessage({ type: 'ltx-export', src: source, requestId }, '*');
         } catch (error) {
           cleanup();
           reject(error);
