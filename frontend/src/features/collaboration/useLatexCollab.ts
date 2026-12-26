@@ -1,5 +1,6 @@
 import { connectEditorSocket, readEditorOperation, sendEditorOperation } from '../../core/ws/serviceSocket';
 import { useEffect, useRef, useCallback } from 'react';
+import { handleFinalClose } from '../../core/ws/socketClose';
 import { useLatexStore } from '../../store/latexStore';
 
 export function useLatexCollab(onSourceChange?: (source: string) => void) {
@@ -32,9 +33,10 @@ export function useLatexCollab(onSourceChange?: (source: string) => void) {
           }
         };
 
-        ws.onclose = () => {
+        ws.onclose = (event) => {
           if (!isMounted) return;
           setConnected(false);
+          if (handleFinalClose(event, () => useLatexStore.getState().leaveLatexRoom())) return;
           reconnectTimeoutRef.current = setTimeout(() => {
             if (isMounted && roomId) {
               connect();

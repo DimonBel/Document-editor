@@ -17,3 +17,5 @@ frontend/dist/
 **/.DS_Store
 **/.idea/
 **/.vscode/
+frontend/public/preview/vendor/
+frontend/public/preview/latex-preview.html

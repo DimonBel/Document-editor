@@ -13,8 +13,9 @@ use axum::{
     http::{header, HeaderMap},
     response::{IntoResponse, Response},
     routing::{get, post},
-    Json, Router,
+    Extension, Json, Router,
 };
+use ed_auth::{ServiceAuth, User};
 use ed_cache::Cache;
 use ed_messaging_rabbitmq::{IEventBus, OutboxRelayService};
 use ed_persistence_postgres::{EfOutboxStore, OutboxStore};
@@ -24,10 +25,12 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::process::Command;
-use tokio::sync::Semaphore;
 use tower_http::trace::TraceLayer;
 
-use crate::config::Config;
+use crate::{config::Config, queue::CompileQueue};
+
+/// People waiting for or using the compiler at once.
+const MAX_QUEUED_USERS: usize = 8;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -35,7 +38,7 @@ pub struct AppState {
     pub outbox: Arc<dyn OutboxStore>,
     pub event_bus: Arc<dyn IEventBus>,
     pub relay: Arc<OutboxRelayService>,
-    pub permit: Arc<Semaphore>,
+    pub queue: CompileQueue,
     pub max_bytes: usize,
     pub timeout_secs: u64,
 }
@@ -98,32 +101,24 @@ pub async fn run() -> anyhow::Result<()> {
         outbox: Arc::clone(&outbox),
         event_bus: Arc::clone(&event_bus),
         relay,
-        permit: Arc::new(Semaphore::new(max_conc)),
+        queue: CompileQueue::new(max_conc, MAX_QUEUED_USERS),
         max_bytes: 1_048_576, // 1 MiB
         timeout_secs: 30,
     };
 
-    // Issue #217: enforce internal-JWT auth on every non-healthz route.
-    let internal_secret =
-        std::env::var("INTERNAL_SERVICE_TOKEN_SECRET").unwrap_or_else(|_| "dev-only-secret".into());
-    let verifier = Arc::new(ed_auth::JwtVerifier::new_from_secret(
-        internal_secret.as_bytes(),
-        "ed-gateway",
-        "internal",
-    ));
+    // Issue #217+#221: /api/latex/* needs a gateway token naming the user.
+    let protected = Router::new()
+        .route("/api/latex/compile", post(compile))
+        .route("/api/latex/to-docx", post(to_docx))
+        .route_layer(axum::middleware::from_fn_with_state(
+            ServiceAuth::new(ed_auth::secret_from_env()?),
+            ed_auth::require_user,
+        ));
 
     let router = Router::new()
         .route("/healthz", get(|| async { "ok" }))
-        .route("/api/latex/compile", post(compile))
-        .route("/api/latex/to-docx", post(to_docx))
+        .merge(protected)
         .with_state(app)
-        // Issue #217+#221: require internal JWT auth. Previously
-        // /api/latex/* was open to the public; a JWT minted by the
-        // gateway is now mandatory.
-        .layer(axum::middleware::from_fn_with_state(
-            verifier.clone(),
-            crate::auth::require_internal_auth,
-        ))
         .layer(TraceLayer::new_for_http());
 
     let addr: SocketAddr = format!("{}:{}", cfg.host, cfg.port).parse()?;
@@ -134,6 +129,7 @@ pub async fn run() -> anyhow::Result<()> {
 
 pub async fn compile(
     State(state): State<AppState>,
+    Extension(user): Extension<User>,
     headers: HeaderMap,
     Json(body): Json<CompileIn>,
 ) -> Result<Response, ed_errors::AppError> {
@@ -146,14 +142,8 @@ pub async fn compile(
     }
 
     // Bounded concurrency: never more than `LATEX_MAX_CONCURRENCY`
-    // concurrent `pdflatex` children. Acquired before computing so
-    // the timeout below can fail fast.
-    let _permit = state
-        .permit
-        .clone()
-        .acquire_owned()
-        .await
-        .map_err(|_| AppError::Internal("latex concurrency: semaphore closed".into()))?;
+    // concurrent `pdflatex` children.
+    let _slot = state.queue.enter(user.id).await?;
 
     let started = std::time::Instant::now();
     let work_dir = tempfile::tempdir()
@@ -226,6 +216,7 @@ pub async fn compile(
 
 pub async fn to_docx(
     State(state): State<AppState>,
+    Extension(user): Extension<User>,
     Json(body): Json<CompileIn>,
 ) -> Result<Response, ed_errors::AppError> {
     use ed_errors::AppError;
@@ -235,12 +226,7 @@ pub async fn to_docx(
             state.max_bytes
         )));
     }
-    let _permit = state
-        .permit
-        .clone()
-        .acquire_owned()
-        .await
-        .map_err(|_| AppError::Internal("latex concurrency: semaphore closed".into()))?;
+    let _slot = state.queue.enter(user.id).await?;
     let work_dir = tempfile::tempdir()
         .map_err(|e| AppError::Internal(format!("DOCX temporary directory: {e}")))?;
     tokio::fs::write(work_dir.path().join("document.tex"), body.source)

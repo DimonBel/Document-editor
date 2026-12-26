@@ -7,23 +7,31 @@
 
 use axum::{
     extract::{
-        ws::{Message, WebSocket, WebSocketUpgrade},
+        ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
         Path, State,
     },
     response::Response,
+    Extension,
 };
 use futures::{SinkExt, StreamExt};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
+use tokio::sync::broadcast;
 use tokio_tungstenite::tungstenite::{
     client::IntoClientRequest, http::HeaderValue, Message as TMessage,
 };
 
 use crate::error::{AppError, AppResult};
-use crate::security::jwt::issue_internal_token;
+use crate::security::{middleware::CurrentUser, session};
 use crate::state::AppState;
+
+/// Close code telling the client to sign in again.
+const SESSION_ENDED: u16 = 4401;
+/// How often an open socket checks that its session has not expired.
+const SESSION_CHECK: Duration = Duration::from_secs(30);
 
 pub async fn ws_handler(
     State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
     Path(captured_path): Path<String>,
     ws: WebSocketUpgrade,
 ) -> AppResult<Response> {
@@ -52,24 +60,46 @@ pub async fn ws_handler(
         .replace("https://", "wss://");
     let upstream_url = format!("{}/{}", upstream_url.trim_end_matches('/'), path);
 
-    let internal = issue_internal_token(
-        &state.config.internal_service_token_secret,
-        &state.config.jwt_issuer,
-        "gateway",
-        60,
-    )?;
+    let internal =
+        ed_auth::issue_internal_token(&state.config.internal_service_token_secret, &current.user)
+            .map_err(|error| AppError::Internal(format!("internal token: {error}")))?;
 
     Ok(ws.on_upgrade(move |client_socket| async move {
-        if let Err(e) = run_proxy(client_socket, upstream_url, internal).await {
+        let ended = session_ended(state, current.session);
+        if let Err(e) = run_proxy(client_socket, upstream_url, internal, ended).await {
             tracing::warn!(error = %e, "ws proxy ended with error");
         }
     }))
+}
+
+/// Resolves once the session behind a socket is signed out or has expired.
+async fn session_ended(state: AppState, key: Arc<str>) {
+    let mut ended = state.ended_sessions.subscribe();
+    // The first tick is immediate, which covers a sign-out that happened
+    // between authentication and the subscription above.
+    let mut check = tokio::time::interval(SESSION_CHECK);
+    loop {
+        tokio::select! {
+            _ = check.tick() => {}
+            received = ended.recv() => match received {
+                Ok(ended_key) if ended_key == key => return,
+                Ok(_) => continue,
+                Err(broadcast::error::RecvError::Closed) => return,
+                // Missed messages may have included ours: ask Redis.
+                Err(broadcast::error::RecvError::Lagged(_)) => {}
+            },
+        }
+        if !session::is_live(&state, &key).await {
+            return;
+        }
+    }
 }
 
 async fn run_proxy(
     client: WebSocket,
     upstream_url: String,
     internal_token: String,
+    ended: impl std::future::Future<Output = ()>,
 ) -> AppResult<()> {
     // Build the upstream request with the internal Authorization header
     let mut upstream_req = upstream_url
@@ -90,7 +120,7 @@ async fn run_proxy(
     let (mut upstream_tx, mut upstream_rx) = upstream.split();
     let (mut client_tx, mut client_rx) = client.split();
 
-    let mut client_to_upstream = tokio::spawn(async move {
+    let client_to_upstream = async {
         while let Some(Ok(msg)) = client_rx.next().await {
             let translated = match msg {
                 Message::Text(t) => TMessage::Text(t),
@@ -128,9 +158,9 @@ async fn run_proxy(
                 break;
             }
         }
-    });
+    };
 
-    let mut upstream_to_client = tokio::spawn(async move {
+    let upstream_to_client = async {
         while let Some(Ok(msg)) = upstream_rx.next().await {
             let translated = match msg {
                 TMessage::Text(t) => Message::Text(t),
@@ -150,15 +180,20 @@ async fn run_proxy(
                 break;
             }
         }
-    });
+    };
 
-    // Wait for either leg to finish
-    tokio::select! {
-        _ = &mut client_to_upstream => {},
-        _ = &mut upstream_to_client => {},
-        _ = tokio::time::sleep(Duration::from_secs(3600)) => {} // safety timeout
+    // Wait for either leg to finish, or for the session to end.
+    let signed_out = tokio::select! {
+        () = client_to_upstream => false,
+        () = upstream_to_client => false,
+        () = ended => true,
+    };
+    if signed_out {
+        let close = CloseFrame {
+            code: SESSION_ENDED,
+            reason: "session ended".into(),
+        };
+        let _ = client_tx.send(Message::Close(Some(close))).await;
     }
-    client_to_upstream.abort();
-    upstream_to_client.abort();
     Ok(())
 }

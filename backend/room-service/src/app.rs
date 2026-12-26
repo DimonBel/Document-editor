@@ -7,7 +7,7 @@
 //!   - Background Postgres outbox relay publishes events to RabbitMQ.
 
 use axum::{extract::State, http::StatusCode, routing::get, Router};
-use ed_cache::Cache;
+use ed_auth::{IdentityClient, Revocations, ServiceAuth};
 use ed_messaging_rabbitmq::{IEventBus, OutboxRelayService};
 use ed_persistence_mongo::MongoRepo;
 use sqlx::PgPool;
@@ -17,6 +17,7 @@ use tower_http::trace::TraceLayer;
 
 use crate::config::Config;
 use crate::handlers::{commit_latex, create_room, delete_room, get_room, list_rooms, RoomAppState};
+use crate::members::{add_member, list_members, remove_member};
 use crate::ws::ws_handler;
 
 pub async fn run() -> anyhow::Result<()> {
@@ -36,10 +37,6 @@ pub async fn run() -> anyhow::Result<()> {
         .run(&pool)
         .await
         .map_err(|e| anyhow::anyhow!("migration failed: {e}"))?;
-
-    let redis_cfg = deadpool_redis::Config::from_url(&cfg.redis_url);
-    let redis = redis_cfg.create_pool(Some(deadpool_redis::Runtime::Tokio1))?;
-    let cache = Cache::new(redis.clone());
 
     let event_bus = ed_messaging_rabbitmq::RabbitEventBus::connect(
         &cfg.rabbit_url,
@@ -63,12 +60,21 @@ pub async fn run() -> anyhow::Result<()> {
         relay_clone.run().await;
     });
 
-    let health_cache = cache.clone();
+    mongo_repo
+        .collection()
+        .create_index(
+            mongodb::IndexModel::builder()
+                .keys(bson::doc! { "members.user_id": 1 })
+                .build(),
+        )
+        .await
+        .map_err(|e| anyhow::anyhow!("mongo index: {e}"))?;
     let room_state = RoomAppState {
         repo: mongo_repo,
-        cache,
         hub: crate::ws::RoomHub::default(),
         outbox,
+        identity: IdentityClient::new(&cfg.identity_url, &cfg.internal_secret)?,
+        revocations: Revocations::default(),
     };
     let janitor_hub = room_state.hub.clone();
     tokio::spawn(async move {
@@ -84,36 +90,31 @@ pub async fn run() -> anyhow::Result<()> {
         }
     });
 
-    // Issue #217: enforce internal-JWT auth on every non-healthz route.
-    let internal_secret =
-        std::env::var("INTERNAL_SERVICE_TOKEN_SECRET").unwrap_or_else(|_| "dev-only-secret".into());
-    let verifier = Arc::new(ed_auth::JwtVerifier::new_from_secret(
-        internal_secret.as_bytes(),
-        "ed-gateway",
-        "internal",
-    ));
-
-    let router = Router::new()
+    // Issue #217: every route except the health check needs a gateway token
+    // naming the user.
+    let protected = Router::new()
         .route("/api/rooms", get(list_rooms).post(create_room))
         .route("/api/rooms/:id", get(get_room).delete(delete_room))
         .route("/api/rooms/:id/commits", axum::routing::post(commit_latex))
-        .route("/api/v1/room-service/ws/room/:id", get(ws_handler))
-        .with_state(room_state)
-        .merge(
-            Router::new()
-                .route("/healthz", get(healthz))
-                .with_state(Health {
-                    mongo: health_mongo,
-                    pool: pool.clone(),
-                    cache: health_cache,
-                    event_bus: Arc::clone(&event_bus),
-                }),
+        .route("/api/rooms/:id/members", get(list_members).post(add_member))
+        .route(
+            "/api/rooms/:id/members/:user_id",
+            axum::routing::delete(remove_member),
         )
-        .layer(axum::middleware::from_fn_with_state(
-            verifier.clone(),
-            crate::auth::require_internal_auth,
+        .route("/api/v1/room-service/ws/room/:id", get(ws_handler))
+        .route_layer(axum::middleware::from_fn_with_state(
+            ServiceAuth::new(cfg.internal_secret.clone()),
+            ed_auth::require_user,
         ))
-        .layer(TraceLayer::new_for_http());
+        .with_state(room_state);
+    let health = Router::new()
+        .route("/healthz", get(healthz))
+        .with_state(Health {
+            mongo: health_mongo,
+            pool: pool.clone(),
+            event_bus: Arc::clone(&event_bus),
+        });
+    let router = health.merge(protected).layer(TraceLayer::new_for_http());
 
     let addr: SocketAddr = format!("{}:{}", cfg.host, cfg.port).parse()?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
@@ -125,7 +126,6 @@ pub async fn run() -> anyhow::Result<()> {
 struct Health {
     mongo: ed_persistence_mongo::MongoDb,
     pool: PgPool,
-    cache: Cache,
     event_bus: Arc<dyn IEventBus>,
 }
 
@@ -142,9 +142,6 @@ async fn healthz(State(health): State<Health>) -> (StatusCode, &'static str) {
     }
     if sqlx::query("SELECT 1").execute(&health.pool).await.is_err() {
         return (StatusCode::SERVICE_UNAVAILABLE, "postgres unavailable");
-    }
-    if health.cache.ping().await.is_err() {
-        return (StatusCode::SERVICE_UNAVAILABLE, "redis unavailable");
     }
     if !health.event_bus.is_healthy().await {
         return (StatusCode::SERVICE_UNAVAILABLE, "rabbitmq unavailable");

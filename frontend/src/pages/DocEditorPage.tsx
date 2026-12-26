@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Breadcrumb, Button, Drawer, Tooltip, message } from 'antd';
+import { Breadcrumb, Button, Drawer, Tooltip } from 'antd';
 import {
   MenuOutlined,
   ShareAltOutlined,
@@ -8,6 +8,7 @@ import { useDocStore } from '../store/docStore';
 import { DocLibrary } from '../features/doc/DocLibrary';
 import { DocumentEditor } from '../features/doc/editor/DocumentEditor';
 import { StatusBadge } from '../shared/components/StatusBadge';
+import { ShareDialog } from '../features/sharing/ShareDialog';
 import { DocInfo } from '../types';
 import '../styles/documents.css';
 
@@ -24,13 +25,8 @@ function getCursorColor(clientId: string): string {
 export function DocEditorPage({ onBack }: { onBack?: () => void }) {
   const { docId, docTitle, connected, clientId } = useDocStore();
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const clientName = useDocStore.getState().clientName;
-
-  const shareDoc = () => {
-    const url = `${window.location.origin}/doc/${docId}`;
-    navigator.clipboard.writeText(url);
-    message.success('Document link copied!');
-  };
 
   const selectDoc = (doc: DocInfo) => {
     setPickerOpen(false);
@@ -82,8 +78,10 @@ export function DocEditorPage({ onBack }: { onBack?: () => void }) {
                   </span>
                 </Tooltip>
               </div>
-              <Tooltip title="Copy document link">
-                <Button icon={<ShareAltOutlined />} onClick={shareDoc}>Share</Button>
+              <Tooltip title="Invite people">
+                <Button icon={<ShareAltOutlined />} onClick={() => setShareOpen(true)} disabled={!docId}>
+                  Share
+                </Button>
               </Tooltip>
             </div>
           </header>
@@ -91,6 +89,10 @@ export function DocEditorPage({ onBack }: { onBack?: () => void }) {
           <DocumentEditor />
         </section>
       </div>
+
+      {docId && (
+        <ShareDialog kind="document" id={docId} open={shareOpen} onClose={() => setShareOpen(false)} />
+      )}
 
       <Drawer
         className="doc-picker-drawer"

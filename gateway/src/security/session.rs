@@ -4,11 +4,13 @@ use axum::{
     http::{header, HeaderMap, HeaderValue},
     response::Response,
 };
+use base64::Engine;
+use ed_auth::User;
+use rand::RngCore;
 use redis::AsyncCommands;
-use serde::{Deserialize, Serialize};
-use uuid::Uuid;
+use sha2::{Digest, Sha256};
+use std::sync::Arc;
 
-use super::users::{random_token, sha256_hex};
 use crate::{
     error::{AppError, AppResult},
     state::AppState,
@@ -16,12 +18,6 @@ use crate::{
 
 const COOKIE_NAME: &str = "ed_session";
 const SESSION_SECONDS: u64 = 8 * 60 * 60;
-
-#[derive(Serialize, Deserialize)]
-pub struct IdentityUser {
-    pub id: Uuid,
-    pub email: String,
-}
 
 pub fn check_origin(state: &AppState, headers: &HeaderMap) -> AppResult<()> {
     let mut origins = headers.get_all(header::ORIGIN).iter();
@@ -55,28 +51,51 @@ fn cookie_token(headers: &HeaderMap) -> Option<&str> {
     Some(token)
 }
 
-fn session_key(token: &str) -> String {
-    format!("browser-session:{}", sha256_hex(token))
+/// 256 random bits, URL-safe.
+fn random_token() -> String {
+    let mut bytes = [0u8; 32];
+    rand::thread_rng().fill_bytes(&mut bytes);
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 
-pub async fn find_user(state: &AppState, headers: &HeaderMap) -> AppResult<IdentityUser> {
+/// Redis holds only a hash, so reading the database does not yield cookies.
+fn session_key(token: &str) -> String {
+    let digest = Sha256::digest(token.as_bytes());
+    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("browser-session:{hex}")
+}
+
+/// The signed-in user and the key identifying this session.
+pub async fn find(state: &AppState, headers: &HeaderMap) -> AppResult<(User, Arc<str>)> {
     let token =
         cookie_token(headers).ok_or_else(|| AppError::Unauthorized("sign in required".into()))?;
+    let key = session_key(token);
     let mut redis = state.redis.get().await?;
-    let user: Option<String> = redis.get(session_key(token)).await?;
+    let user: Option<String> = redis.get(&key).await?;
     let user = user.ok_or_else(|| AppError::Unauthorized("session expired".into()))?;
-    Ok(serde_json::from_str(&user)?)
+    Ok((serde_json::from_str(&user)?, key.into()))
 }
 
+pub async fn is_live(state: &AppState, key: &str) -> bool {
+    let Ok(mut redis) = state.redis.get().await else {
+        return false;
+    };
+    redis.exists(key).await.unwrap_or(false)
+}
+
+/// Ends the session named by the request and closes its open sockets.
 pub async fn revoke(state: &AppState, headers: &HeaderMap) -> AppResult<()> {
     if let Some(token) = cookie_token(headers) {
+        let key = session_key(token);
         let mut redis = state.redis.get().await?;
-        let _: () = redis.del(session_key(token)).await?;
+        let _: () = redis.del(&key).await?;
+        // Sending fails only when no socket is open.
+        let _ = state.ended_sessions.send(key.into());
     }
     Ok(())
 }
 
-pub async fn issue(state: &AppState, user: &IdentityUser) -> AppResult<String> {
+pub async fn issue(state: &AppState, user: &User) -> AppResult<String> {
     let token = random_token();
     let mut redis = state.redis.get().await?;
     let _: () = redis
@@ -110,4 +129,33 @@ pub fn set_cookie(state: &AppState, response: &mut Response, token: &str) -> App
     response.headers_mut().insert(header::SET_COOKIE, cookie);
     prevent_caching(response);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn random_token_has_the_shape_the_cookie_parser_accepts() {
+        let token = random_token();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::COOKIE,
+            format!("{COOKIE_NAME}={token}").parse().expect("header"),
+        );
+        assert_eq!(cookie_token(&headers), Some(token.as_str()));
+    }
+
+    #[test]
+    fn cookie_token_rejects_a_duplicated_cookie() {
+        let token = random_token();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::COOKIE,
+            format!("{COOKIE_NAME}={token}; {COOKIE_NAME}={token}")
+                .parse()
+                .expect("header"),
+        );
+        assert_eq!(cookie_token(&headers), None);
+    }
 }

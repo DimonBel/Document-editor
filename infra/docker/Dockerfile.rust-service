@@ -31,8 +31,6 @@ WORKDIR /app
 COPY --from=builder /app/bin/${SERVICE} /app/${SERVICE}
 COPY infra/docker/rust-runtime.sh /app/runtime.sh
 RUN chmod +x /app/runtime.sh && chown -R app:app /app
-# Persist the gateway's RSA keypair across restarts (#212).
-RUN mkdir -p /var/lib/ed/gateway && chown app:app /var/lib/ed/gateway
 USER app
 EXPOSE 8080
 CMD ["/app/runtime.sh"]

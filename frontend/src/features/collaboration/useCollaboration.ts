@@ -68,6 +68,9 @@ export function useCollaboration() {
       onClose() {
         setConnected(false);
       },
+      onAccessRemoved() {
+        useRoomStore.getState().leaveRoom();
+      },
       onMessage(data) {
         switch (data.type) {
           case 'sync': {

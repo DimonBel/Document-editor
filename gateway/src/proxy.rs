@@ -2,10 +2,10 @@
 //!
 //! Request flow:
 //!   1. Look up the service in `AppState::services` (404 if unknown).
-//!   2. Verify JWT (auth middleware).
+//!   2. Require a session (auth middleware).
 //!   3. Build the upstream URL: `<base_url>/<path>`.
 //!   4. Forward method, query, headers (filtered), and body.
-//!   5. Inject `Authorization: Internal <internal_token>` and `X-Correlation-Id`.
+//!   5. Inject a token naming the user, and `X-Correlation-Id`.
 //!   6. Buffer the upstream response and return it (capped at 16 MiB).
 //!      Issue #261: this is NOT a streaming implementation -- the
 //!      doc-comment previously claimed it was.
@@ -15,12 +15,13 @@ use axum::{
     extract::{Path, State},
     http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode},
     response::{IntoResponse, Response},
+    Extension,
 };
 use bytes::Bytes;
 use std::str::FromStr;
 
 use crate::error::{AppError, AppResult};
-use crate::security::jwt::issue_internal_token;
+use crate::security::middleware::CurrentUser;
 use crate::state::AppState;
 
 const MAX_BODY: usize = 16 * 1024 * 1024; // 16 MiB
@@ -46,6 +47,7 @@ where
 
 pub async fn proxy(
     State(state): State<AppState>,
+    Extension(current): Extension<CurrentUser>,
     method: Method,
     Path(captured_path): Path<String>,
     RawQuery(raw_query): RawQuery,
@@ -63,7 +65,12 @@ pub async fn proxy(
         what: format!("unknown service '{svc}'"),
     })?;
 
-    let url = format!("{}/{}", upstream.base_url.trim_end_matches('/'), path);
+    let mut url = format!("{}/{}", upstream.base_url.trim_end_matches('/'), path);
+    // Forward the raw query string as it is (#211).
+    if let Some(query) = raw_query.filter(|query| !query.is_empty()) {
+        url.push('?');
+        url.push_str(&query);
+    }
 
     // Read body (cap at 16 MiB)
     let body_bytes: Bytes = to_bytes(body, MAX_BODY)
@@ -95,13 +102,10 @@ pub async fn proxy(
         header_count += 1;
     }
 
-    // Inject internal service-to-service auth
-    let internal = issue_internal_token(
-        &state.config.internal_service_token_secret,
-        &state.config.jwt_issuer,
-        "gateway",
-        60,
-    )?;
+    // Tell the service who is asking.
+    let internal =
+        ed_auth::issue_internal_token(&state.config.internal_service_token_secret, &current.user)
+            .map_err(|error| AppError::Internal(format!("internal token: {error}")))?;
     req = req.header("Authorization", format!("Bearer {internal}"));
     req = req.header("X-Gateway", "ed-gateway");
 
@@ -114,13 +118,6 @@ pub async fn proxy(
         .map(|s| s.to_string())
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     req = req.header("X-Correlation-Id", cid.clone());
-
-    // Forward raw query string (#211)
-    if let Some(q) = raw_query {
-        if !q.is_empty() {
-            req = req.query(&q);
-        }
-    }
 
     // Attach body
     if !body_bytes.is_empty() {

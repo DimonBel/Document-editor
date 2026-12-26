@@ -76,7 +76,7 @@ jobs:
        - name: Upload sarif file to repository
          if: always()
          continue-on-error: true
-         uses: github/codeql-action/upload-sarif@v3
+         uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3
          with:
           sarif_file: ./ethicalcheck-results.sarif
 

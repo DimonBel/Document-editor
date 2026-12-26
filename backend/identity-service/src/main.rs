@@ -12,11 +12,10 @@ async fn main() -> anyhow::Result<()> {
     ed_observability::init_tracing("identity-service", true);
 
     let database_url = env::var("DATABASE_URL").context("DATABASE_URL is required")?;
-    let internal_secret = env::var("INTERNAL_SERVICE_TOKEN_SECRET")
-        .context("INTERNAL_SERVICE_TOKEN_SECRET is required")?;
+    let internal_secret = ed_auth::secret_from_env()?;
     anyhow::ensure!(
-        internal_secret.len() >= 32 && internal_secret.bytes().all(|byte| byte.is_ascii_graphic()),
-        "INTERNAL_SERVICE_TOKEN_SECRET must contain at least 32 visible ASCII characters"
+        internal_secret.bytes().all(|byte| byte.is_ascii_graphic()),
+        "INTERNAL_SERVICE_TOKEN_SECRET must contain only visible ASCII characters"
     );
 
     let host = env::var("HOST").unwrap_or_else(|_| "0.0.0.0".into());

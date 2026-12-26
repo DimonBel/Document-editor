@@ -15,6 +15,10 @@ pub enum AppError {
     Auth(String),
     #[error("validation: {0}")]
     Validation(String),
+    #[error("forbidden: {0}")]
+    Forbidden(String),
+    #[error("busy: {0}")]
+    Busy(String),
     #[error("not found")]
     NotFound,
     #[error("internal: {0}")]
@@ -34,6 +38,8 @@ impl AppError {
             AppError::NotFound => 404,
             AppError::Validation(_) => 422,
             AppError::Auth(_) => 401,
+            AppError::Forbidden(_) => 403,
+            AppError::Busy(_) => 429,
             AppError::Infra(_) | AppError::Broker(_) => 502,
             AppError::Internal(_) => 500,
         }
@@ -67,6 +73,12 @@ pub fn log_and_into<T: std::fmt::Display>(label: &str, err: T) -> AppError {
 #[cfg(feature = "axum")]
 impl axum::response::IntoResponse for AppError {
     fn into_response(self) -> axum::response::Response {
+        if matches!(
+            self,
+            AppError::Infra(_) | AppError::Broker(_) | AppError::Internal(_)
+        ) {
+            tracing::error!(error = %self, "request failed");
+        }
         let status = http::StatusCode::from_u16(self.http_status())
             .unwrap_or(http::StatusCode::INTERNAL_SERVER_ERROR);
         (status, axum::Json(self.to_problem(None))).into_response()

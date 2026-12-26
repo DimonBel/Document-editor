@@ -1,8 +1,4 @@
-//! Security primitives: RSA keypair, JWT issuance, user store.
+//! Browser sessions and the middleware that requires one.
 
-pub mod jwks;
-pub mod jwt;
 pub mod middleware;
-pub mod users;
-
 pub mod session;

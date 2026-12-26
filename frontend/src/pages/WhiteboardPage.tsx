@@ -1,4 +1,5 @@
-import { Button, Tooltip, message } from 'antd';
+import { useState } from 'react';
+import { Button, Tooltip } from 'antd';
 import { LogoutOutlined, ShareAltOutlined } from '@ant-design/icons';
 import { useRoomStore } from '../store/roomStore';
 import { useCollaboration } from '../features/collaboration/useCollaboration';
@@ -7,6 +8,7 @@ import { Toolbar } from '../features/toolbar/Toolbar';
 import { UsersList } from '../features/collaboration/UsersList';
 import { StatusBadge } from '../shared/components/StatusBadge';
 import { ErrorBoundary } from '../shared/components/ErrorBoundary';
+import { ShareDialog } from '../features/sharing/ShareDialog';
 import '../styles/whiteboard.css';
 
 export function WhiteboardPage() {
@@ -16,12 +18,7 @@ export function WhiteboardPage() {
 
   const connectionStatus = connected ? 'connected' : 'reconnecting';
 
-  const shareRoom = () => {
-    const url = `${window.location.origin}/room/${roomId}`;
-    navigator.clipboard.writeText(url).then(() => {
-      message.success('Room link copied! Share it so others can join.');
-    });
-  };
+  const [shareOpen, setShareOpen] = useState(false);
 
   return (
     <div className="wb-page">
@@ -34,11 +31,11 @@ export function WhiteboardPage() {
 
         <div className="wb-header__actions">
           <StatusBadge status={connectionStatus} />
-          <Tooltip title="Copy room link">
+          <Tooltip title="Invite people">
             <Button
               type="primary"
               icon={<ShareAltOutlined />}
-              onClick={shareRoom}
+              onClick={() => setShareOpen(true)}
               aria-label="Share room"
             >
               <span className="wb-header__action-text">Share room</span>
@@ -55,6 +52,10 @@ export function WhiteboardPage() {
           </Tooltip>
         </div>
       </header>
+
+      {roomId && (
+        <ShareDialog kind="room" id={roomId} open={shareOpen} onClose={() => setShareOpen(false)} />
+      )}
 
       <div className="wb-stage">
         <Toolbar />

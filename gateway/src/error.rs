@@ -139,11 +139,6 @@ impl IntoResponse for AppError {
     }
 }
 
-impl From<lapin::Error> for AppError {
-    fn from(_e: lapin::Error) -> Self {
-        AppError::Broker("broker connection failed".into())
-    }
-}
 impl From<reqwest::Error> for AppError {
     fn from(_e: reqwest::Error) -> Self {
         AppError::Upstream("upstream connection failed".into())

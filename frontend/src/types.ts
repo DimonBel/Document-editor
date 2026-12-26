@@ -11,6 +11,7 @@ export interface TextOp {
 export interface DocInfo {
   id: string;
   title: string;
+  role?: 'owner' | 'member';
   created_at?: string;
   client_count?: number;
 }
