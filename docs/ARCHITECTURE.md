@@ -100,7 +100,8 @@ sequenceDiagram
 - **Stored before shown.** An update is written to the log before anybody else
   receives it. The `stored` message is what turns the editor's badge to "Saved".
 - **One log per item.** `documents.document_updates` in PostgreSQL,
-  `room_updates` in MongoDB. After 200 entries they are merged into one.
+  `room_updates` in MongoDB. A log with more than 200 entries is merged into one
+  the next time somebody opens it.
 - **What a document holds.** A text document is one rich-text fragment (TipTap).
   A room holds a text named `latex`, an array of shapes and a map of how far each
   shape has been moved.
@@ -155,7 +156,7 @@ without any visible change.
 | Owned documents / rooms | 1000 / 200 |
 | Members per item | 50 |
 | LaTeX source / compile time / output | 1 MiB / 30 s / 16 MiB |
-| People waiting for the compiler | 8 |
+| People compiling or waiting to | 8 |
 | Sign-in and registration | 10 per minute |
 | Writes / reads / compilations | 60 / 300 / 20 per minute |
 | New sockets | 60 per minute |
