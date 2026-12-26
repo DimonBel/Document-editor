@@ -16,11 +16,12 @@
     ALLOWED_ATTR: ['class', 'style', 'title', 'href', 'colspan', 'rowspan']
   };
 
-  // The frame's origin is opaque, so there is no origin to name. Only status
-  // messages and the user's own rendered document are sent, and only the
-  // application is allowed to frame this page.
+  // The frame's own origin is opaque, but the application serves this page, so
+  // the page's URL names the only origin to talk to.
+  var APP_ORIGIN = new URL(window.location.href).origin;
+
   function reply(message) {
-    window.parent.postMessage(message, '*');
+    window.parent.postMessage(message, APP_ORIGIN);
   }
 
   function render(source) {
@@ -42,7 +43,7 @@
   }
 
   window.addEventListener('message', function (event) {
-    if (event.source !== window.parent || !event.data) return;
+    if (event.origin !== APP_ORIGIN || event.source !== window.parent || !event.data) return;
     var data = event.data;
     if (data.type !== 'ltx-compile' && data.type !== 'ltx-export') return;
     try {

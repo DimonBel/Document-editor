@@ -21,10 +21,19 @@
     return new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
   }
 
+  // Each pattern captures an environment's optional argument and its content.
+  var ENVIRONMENTS = {
+    itemize: /\\begin\{itemize\}(\{[^}]*\})?([\s\S]*?)\\end\{itemize\}/g,
+    enumerate: /\\begin\{enumerate\}(\{[^}]*\})?([\s\S]*?)\\end\{enumerate\}/g,
+    description: /\\begin\{description\}(\{[^}]*\})?([\s\S]*?)\\end\{description\}/g,
+    tabular: /\\begin\{tabular\}(\{[^}]*\})?([\s\S]*?)\\end\{tabular\}/g,
+    abstract: /\\begin\{abstract\}(\{[^}]*\})?([\s\S]*?)\\end\{abstract\}/g,
+    quote: /\\begin\{quote\}(\{[^}]*\})?([\s\S]*?)\\end\{quote\}/g,
+    quotation: /\\begin\{quotation\}(\{[^}]*\})?([\s\S]*?)\\end\{quotation\}/g
+  };
+
   function processEnv(src, env, render) {
-    var pattern = new RegExp(
-      '\\\\begin\\{' + env + '\\}(\\{[^}]*\\})?([\\s\\S]*?)\\\\end\\{' + env + '\\}', 'g');
-    return src.replace(pattern, function (_, args, content) { return render(content, args || ''); });
+    return src.replace(ENVIRONMENTS[env], function (_, args, content) { return render(content, args || ''); });
   }
 
   function listItems(content) {

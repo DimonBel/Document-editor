@@ -41,7 +41,9 @@ export function useLatexPreview(source: string) {
     setHasCompiled(true);
     const iframe = iframeRef.current;
     if (iframe?.contentWindow) {
-      // An opaque origin cannot be named; the frame is ours and gets only the source.
+      // The sandboxed frame has an opaque origin, which cannot be named as a
+      // target. It is our own page and receives only the source.
+      // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration
       iframe.contentWindow.postMessage({ type: 'ltx-compile', src: source }, '*');
     }
   }, [source, status]);

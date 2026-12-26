@@ -51,6 +51,8 @@ export function useLatexExport(source: string, iframeRef: RefObject<HTMLIFrameEl
         }
         window.addEventListener('message', receive);
         try {
+          // The sandboxed frame has an opaque origin, which cannot be named.
+          // nosemgrep: javascript.browser.security.wildcard-postmessage-configuration.wildcard-postmessage-configuration
           target.postMessage({ type: 'ltx-export', src: source, requestId }, '*');
         } catch (error) {
           cleanup();
