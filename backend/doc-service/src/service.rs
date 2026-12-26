@@ -20,7 +20,6 @@ use crate::{
 
 const MAX_OWNED_DOCUMENTS: i64 = 1000;
 const MAX_MEMBERS: i64 = 50;
-pub const MAX_CONTENT_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone)]
 pub struct DocumentService {
@@ -199,18 +198,12 @@ impl DocumentService {
         self.revocations.watch(id, user)
     }
 
-    pub async fn content(&self, id: Uuid) -> AppResult<String> {
-        repository::content(&self.pool, id).await.map_err(storage)
-    }
-
-    pub async fn save_content(&self, id: Uuid, content: &str) -> AppResult<()> {
-        if !repository::save_content(&self.pool, id, content)
+    /// HTML written before collaboration, for the client to import.
+    pub async fn legacy_content(&self, user: Uuid, id: Uuid) -> AppResult<Option<String>> {
+        self.get(user, id).await?;
+        repository::legacy_content(&self.pool, id)
             .await
-            .map_err(storage)?
-        {
-            return Err(AppError::NotFound);
-        }
-        Ok(())
+            .map_err(storage)
     }
 }
 

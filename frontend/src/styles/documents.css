@@ -158,19 +158,6 @@
   align-items: center;
 }
 
-.doc-header__avatar {
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 11px;
-  font-weight: 500;
-  color: #fff;
-  border: 2px solid var(--color-surface);
-}
-
 /* ── Formatting toolbar ── */
 .doc-toolbar {
   display: flex;
@@ -198,6 +185,17 @@
 .doc-toolbar__btn:hover {
   background: var(--color-neutral-100) !important;
   color: var(--color-neutral-900) !important;
+}
+
+.doc-toolbar__group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.doc-toolbar__btn--active {
+  background: var(--color-neutral-100) !important;
+  color: var(--color-brand-600) !important;
 }
 
 .doc-toolbar__divider {
@@ -245,10 +243,36 @@
   border-radius: 4px;
 }
 
-.doc-editor-content:empty:before {
-  content: 'Start typing your document...';
+.doc-editor-content p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
   color: var(--color-neutral-400);
+  float: left;
+  height: 0;
   pointer-events: none;
+}
+
+/* Other people's cursors. */
+.collaboration-carets__caret {
+  position: relative;
+  margin-left: -1px;
+  border-left: 1px solid;
+  border-right: 1px solid;
+  word-break: normal;
+  pointer-events: none;
+}
+
+.collaboration-carets__label {
+  position: absolute;
+  top: -1.4em;
+  left: -1px;
+  padding: 0 6px;
+  border-radius: 4px 4px 4px 0;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  user-select: none;
 }
 
 .doc-editor-content h1 {

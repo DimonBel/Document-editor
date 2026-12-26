@@ -6,27 +6,23 @@ import {
 } from '@ant-design/icons';
 import { useDocStore } from '../store/docStore';
 import { DocLibrary } from '../features/doc/DocLibrary';
-import { DocumentEditor } from '../features/doc/editor/DocumentEditor';
+import { DocumentEditor, DocumentLoading } from '../features/doc/editor/DocumentEditor';
+import { useAccount } from '../features/account/accountContext';
+import { useCollabSession } from '../core/collab/useCollabSession';
+import { usePeers } from '../core/collab/presence';
+import { PeerAvatars } from '../shared/components/PeerAvatars';
 import { StatusBadge } from '../shared/components/StatusBadge';
 import { ShareDialog } from '../features/sharing/ShareDialog';
 import { DocInfo } from '../types';
 import '../styles/documents.css';
 
-const COLORS = ['#FF6B6B', '#4ECDC4', '#45B7D1', '#96CEB4', '#FFEAA7', '#DDA0DD', '#98D8C8', '#F7DC6F'];
-
-function getCursorColor(clientId: string): string {
-  let hash = 0;
-  for (let i = 0; i < clientId.length; i++) {
-    hash = clientId.charCodeAt(i) + ((hash << 5) - hash);
-  }
-  return COLORS[Math.abs(hash) % COLORS.length];
-}
-
 export function DocEditorPage({ onBack }: { onBack?: () => void }) {
-  const { docId, docTitle, connected, clientId } = useDocStore();
+  const { docId, docTitle, leaveDoc } = useDocStore();
+  const { email } = useAccount();
+  const { session, connected, synced } = useCollabSession('doc', docId, email, leaveDoc);
+  const peers = usePeers(session?.provider.awareness);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
-  const clientName = useDocStore.getState().clientName;
 
   const selectDoc = (doc: DocInfo) => {
     setPickerOpen(false);
@@ -68,16 +64,7 @@ export function DocEditorPage({ onBack }: { onBack?: () => void }) {
 
             <div className="doc-header__right">
               <StatusBadge status={connected ? 'connected' : 'reconnecting'} />
-              <div className="doc-header__collaborators">
-                <Tooltip title={`${clientName} (you)`}>
-                  <span
-                    className="doc-header__avatar"
-                    style={{ backgroundColor: getCursorColor(clientId) }}
-                  >
-                    {clientName.charAt(0).toUpperCase()}
-                  </span>
-                </Tooltip>
-              </div>
+              <PeerAvatars peers={peers} />
               <Tooltip title="Invite people">
                 <Button icon={<ShareAltOutlined />} onClick={() => setShareOpen(true)} disabled={!docId}>
                   Share
@@ -86,7 +73,9 @@ export function DocEditorPage({ onBack }: { onBack?: () => void }) {
             </div>
           </header>
 
-          <DocumentEditor />
+          {session
+            ? <DocumentEditor key={session.id} session={session} synced={synced} email={email} />
+            : <DocumentLoading />}
         </section>
       </div>
 

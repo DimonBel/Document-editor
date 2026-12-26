@@ -1,13 +1,3 @@
-export interface TextOp {
-  id: string;
-  client_id: string;
-  lamport: number;
-  type: 'insert' | 'delete';
-  position: number;
-  text?: string;
-  length?: number;
-}
-
 export interface DocInfo {
   id: string;
   title: string;
@@ -16,67 +6,31 @@ export interface DocInfo {
   client_count?: number;
 }
 
-export interface DocContent {
-  type: 'doc_sync';
-  docId: string;
-  content: string;
-  version: number;
-  clients: ClientInfo[];
-}
-
-export interface ClientInfo {
-  id: string;
-  name: string;
-}
-
 export interface RoomInfo {
   id: string;
   name: string;
   created_at?: string;
   client_count?: number;
   latex_source?: string | null;
-  commits?: import('./store/latexStore').CommitEntry[];
+  commits?: CommitEntry[];
+}
+
+export interface CommitInput {
+  id: string;
+  timestamp: number;
+  latexContent: string;
+  annotationCount: number;
+}
+
+export interface CommitEntry extends CommitInput {
+  /** Set by the server from the signed-in account. */
+  author: string;
 }
 
 export interface DrawElement {
   id: string;
   type: string;
   [key: string]: unknown;
-}
-
-export interface OpInsert {
-  type: 'Insert';
-  element: DrawElement;
-}
-
-export interface OpDelete {
-  type: 'Delete';
-  id: string;
-}
-
-export interface OpUpdate {
-  type: 'Update';
-  id: string;
-  element: DrawElement;
-}
-
-export type OpType = OpInsert | OpDelete | OpUpdate;
-
-export interface Operation {
-  id: string;
-  clientId: string;
-  lamport: number;
-  op: OpType;
-}
-
-export interface CursorPosition {
-  x: number;
-  y: number;
-  name?: string;
-  /** Wall-clock timestamp of the last received sample, used to evict
-   *  cursors that have stopped moving (no `user_left` will fire if
-   *  the peer crashed without a Close frame). */
-  ts?: number;
 }
 
 export type ToolType = 'freehand' | 'rectangle' | 'ellipse' | 'text' | 'eraser';

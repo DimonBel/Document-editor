@@ -122,18 +122,3 @@ export const SYMBOL_CATEGORIES: SymbolCategory[] = [
     ],
   },
 ];
-
-/** Insert at cursor helper — wraps a LaTeX command in `$...$` when
- *  the symbol is a math glyph, otherwise inserts raw text. */
-export function symbolInsert(cmd: string): string {
-  const math = ['alpha','beta','gamma','delta','epsilon','zeta','eta','theta',
-    'lambda','mu','pi','sigma','phi','omega',
-    'Gamma','Delta','Theta','Lambda','Xi','Pi','Sigma','Phi','Psi','Omega',
-    'pm','mp','times','div','cdot','circ','neq','approx','equiv','leq','geq','sim',
-    'subset','supset','subseteq','supseteq','in','notin','cup','cap','setminus',
-    'emptyset','forall','exists',
-    'rightarrow','leftarrow','Rightarrow','Leftarrow','leftrightarrow','Leftrightarrow',
-    'mapsto','uparrow','downarrow',
-    'infty','partial','nabla','ldots','cdots','hbar','ell','aleph','angle','star'];
-  return math.includes(cmd) ? `\\${cmd}` : `\\${cmd}`;
-}

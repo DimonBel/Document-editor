@@ -1,5 +1,5 @@
-import { useState, useCallback, useRef } from 'react';
-import { Button, Tooltip, Avatar, Tag, Dropdown, Drawer, Tabs, type MenuProps } from 'antd';
+import { useState, useCallback, useEffect, useRef } from 'react';
+import { Button, Tooltip, Tag, Dropdown, Drawer, Modal, Tabs, type MenuProps } from 'antd';
 import { PlayCircleOutlined, LoadingOutlined, TeamOutlined, SaveOutlined, FilePdfOutlined, FileWordOutlined, FileTextOutlined, DownOutlined, DownloadOutlined, UnorderedListOutlined, ShareAltOutlined } from '@ant-design/icons';
 import { EditorView } from '@codemirror/view';
 import { useLatexExport } from '../features/latex/workspace/useLatexExport';
@@ -12,23 +12,42 @@ import { OutlinePanel } from '../features/latex/OutlinePanel';
 import { TEMPLATES } from '../features/latex/editor/templates';
 import { ShareDialog } from '../features/sharing/ShareDialog';
 import { LatexSourcePanel } from '../features/latex/editor/LatexSourcePanel';
+import { useAccount } from '../features/account/accountContext';
+import { useCollabSession } from '../core/collab/useCollabSession';
+import { usePeers } from '../core/collab/presence';
+import { replaceText, useSharedText } from '../core/collab/useShared';
+import { useSoloDraft } from '../features/latex/editor/useSoloDraft';
+import { PeerAvatars } from '../shared/components/PeerAvatars';
 import '../styles/latex/editor.css';
 import '../styles/latex/preview.css';
 import '../styles/latex/workspace.css';
 
 export function LaTeXEditorPage({ onBack }: { onBack: () => void }) {
-  const [source, setSource] = useState(TEMPLATES[0].source);
+  const { email, id: accountId } = useAccount();
+  const draft = useSoloDraft(accountId, TEMPLATES[0].source);
+  const { roomId, currentRoomName, leaveLatexRoom, showRoomModal, setShowRoomModal, showCommitModal,
+    setShowCommitModal, roomName, setRoomName, rooms, loadingRooms, fetchRooms, handleJoinRoom,
+    handleCreateRoom, handleLeaveRoom, handleCommit } = useLatexRoom();
+  const { session, connected, synced } = useCollabSession('room', roomId, email, leaveLatexRoom);
+  const peers = usePeers(session?.provider.awareness);
+  // In a room the editor shows the shared source, once it has arrived.
+  const text = !roomId ? draft : synced ? session?.doc.getText('latex') : undefined;
+  const source = useSharedText(text);
   const { status, setStatus, errorMsg, setErrorMsg, hasCompiled, setHasCompiled, iframeRef, compile } = useLatexPreview(source);
   /** CodeMirror EditorView, set via the onCreateEditor callback. */
   const cmViewRef = useRef<EditorView | null>(null);
   const { workspaceRef, editorRatio, mobileView, setMobileView, startResize, endResize, onDividerKeyDown } = usePaneLayout();
   const [outlineOpen, setOutlineOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  // A hook rather than Modal.confirm, so that the dialog follows the theme.
+  const [modal, modalHolder] = Modal.useModal();
 
-  const { roomId, currentRoomName, clientName, elements, connected, remoteUsersList,
-    showRoomModal, setShowRoomModal, showCommitModal, setShowCommitModal, roomName, setRoomName,
-    rooms, loadingRooms, sendSourceUpdate, handleSourceUpdate, fetchRooms, handleJoinRoom,
-    handleCreateRoom, handleLeaveRoom, handleCommit } = useLatexRoom(source, setSource, setStatus, setHasCompiled);
+  // Another document: forget the previous preview.
+  useEffect(() => {
+    setStatus('idle');
+    setErrorMsg(null);
+    setHasCompiled(false);
+  }, [roomId, setStatus, setErrorMsg, setHasCompiled]);
 
   const { savePdf, savePdfTex, saveDocx } = useLatexExport(source, iframeRef, setStatus, setErrorMsg);
 
@@ -49,15 +68,25 @@ export function LaTeXEditorPage({ onBack }: { onBack: () => void }) {
     view.focus();
   }, []);
 
-  const applyTemplate = (template: { source: string }) => {
-    const newSource = template.source;
-    setSource(newSource);
+  const loadTemplate = (template: { source: string }) => {
+    if (!text) return;
+    replaceText(text, template.source);
     setStatus('idle');
     setErrorMsg(null);
     setHasCompiled(false);
-    if (roomId) {
-      sendSourceUpdate(newSource);
+  };
+
+  const applyTemplate = (template: { label: string; source: string }) => {
+    if (!source.trim() || TEMPLATES.some((known) => known.source === source)) {
+      loadTemplate(template);
+      return;
     }
+    modal.confirm({
+      title: `Replace your text with the ${template.label} template?`,
+      content: roomId ? 'Everyone in the room will see the change.' : 'You can undo it with Ctrl+Z.',
+      okText: 'Replace',
+      onOk: () => loadTemplate(template),
+    });
   };
 
   const templateItems: MenuProps['items'] = TEMPLATES.map((template) => ({
@@ -119,7 +148,11 @@ export function LaTeXEditorPage({ onBack }: { onBack: () => void }) {
         </div>
 
         <div className="ltx-header__right">
-          {connected && <Tag color="green" className="ltx-connected-tag">Connected</Tag>}
+          {roomId && (
+            <Tag color={connected ? 'green' : 'gold'} className="ltx-connected-tag">
+              {connected ? 'Connected' : 'Reconnecting…'}
+            </Tag>
+          )}
           <div className="ltx-compile-status" role="status">
           {status === 'success'   && <span className="ltx-badge ltx-badge--success">Compiled</span>}
           {status === 'error'     && <span className="ltx-badge ltx-badge--error">Error</span>}
@@ -168,10 +201,10 @@ export function LaTeXEditorPage({ onBack }: { onBack: () => void }) {
                 type="primary"
                 ghost
                 onClick={() => setShowCommitModal(true)}
-                disabled={elements.length === 0 && source === TEMPLATES[0].source}
-                aria-label={`Commit (${elements.length})`}
+                disabled={!source.trim()}
+                aria-label="Commit"
               >
-                <span className="ltx-btn-label">Commit ({elements.length})</span>
+                <span className="ltx-btn-label">Commit</span>
               </Button>
             </Tooltip>
           )}
@@ -199,16 +232,9 @@ export function LaTeXEditorPage({ onBack }: { onBack: () => void }) {
 
       {roomId && (
         <div className="ltx-collab-bar">
-          <span className="ltx-collab-label">Collaborators:</span>
-          <Avatar style={{ backgroundColor: '#2f5d4a', marginRight: 4 }}>{clientName.charAt(0).toUpperCase()}</Avatar>
-          <span style={{ marginRight: 8 }}>{clientName} (you)</span>
-          {remoteUsersList.map((user) => (
-            <span key={user.name} style={{ marginRight: 8 }}>
-              <Avatar style={{ backgroundColor: user.color || '#8a837a' }}>{user.name.charAt(0).toUpperCase()}</Avatar>
-              {' '}{user.name}
-            </span>
-          ))}
-          {remoteUsersList.length === 0 && <span className="ltx-collab-empty">No other collaborators yet</span>}
+          <span className="ltx-collab-label">In this room:</span>
+          <PeerAvatars peers={peers} />
+          {peers.length <= 1 && <span className="ltx-collab-empty">Nobody else yet</span>}
         </div>
       )}
 
@@ -232,8 +258,8 @@ export function LaTeXEditorPage({ onBack }: { onBack: () => void }) {
           <OutlinePanel source={source} onJump={jumpToLine} />
         </div>
 
-        <LatexSourcePanel source={source} editorBasis={editorBasis} onSourceChange={handleSourceUpdate}
-          onInsert={insertAtCursor} onCreateEditor={(view) => { cmViewRef.current = view; }} />
+        <LatexSourcePanel text={text} awareness={roomId ? session?.provider.awareness : undefined}
+          editorBasis={editorBasis} onInsert={insertAtCursor} onCreateEditor={(view) => { cmViewRef.current = view; }} />
 
         <div
           className="ltx-divider"
@@ -275,14 +301,15 @@ export function LaTeXEditorPage({ onBack }: { onBack: () => void }) {
         <ShareDialog kind="room" id={roomId} open={shareOpen} onClose={() => setShareOpen(false)} />
       )}
 
+      {modalHolder}
       <LatexRoomDialogs
         showRoomModal={showRoomModal} setShowRoomModal={setShowRoomModal}
         showCommitModal={showCommitModal} setShowCommitModal={setShowCommitModal}
         roomId={roomId} currentRoomName={currentRoomName} roomName={roomName}
         setRoomName={setRoomName} rooms={rooms} loadingRooms={loadingRooms}
         handleLeaveRoom={handleLeaveRoom} handleCreateRoom={handleCreateRoom}
-        handleJoinRoom={handleJoinRoom} handleCommit={handleCommit}
-        clientName={clientName} source={source} annotationCount={elements.length}
+        handleJoinRoom={handleJoinRoom} handleCommit={() => handleCommit(source)}
+        source={source}
       />
     </div>
   );

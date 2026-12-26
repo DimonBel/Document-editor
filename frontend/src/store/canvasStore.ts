@@ -1,6 +1,7 @@
 import { create } from 'zustand';
-import { DrawElement, ToolType } from '../types';
+import { ToolType } from '../types';
 
+/** The drawing tool settings. The drawing itself lives in the collaboration session. */
 interface CanvasState {
   activeTool: ToolType;
   setActiveTool: (tool: ToolType) => void;
@@ -10,11 +11,6 @@ interface CanvasState {
   setStrokeColor: (color: string) => void;
   setFillColor: (color: string) => void;
   setStrokeWidth: (width: number) => void;
-  elements: DrawElement[];
-  setElements: (elements: DrawElement[]) => void;
-  liveElement: DrawElement | null;
-  setLiveElement: (el: DrawElement | null) => void;
-  clearCanvas: () => void;
 }
 
 export const useCanvasStore = create<CanvasState>((set) => ({
@@ -26,9 +22,4 @@ export const useCanvasStore = create<CanvasState>((set) => ({
   setStrokeColor: (strokeColor) => set({ strokeColor }),
   setFillColor: (fillColor) => set({ fillColor }),
   setStrokeWidth: (strokeWidth) => set({ strokeWidth }),
-  elements: [],
-  setElements: (elements) => set({ elements }),
-  liveElement: null,
-  setLiveElement: (liveElement) => set({ liveElement }),
-  clearCanvas: () => set({ elements: [], liveElement: null }),
 }));

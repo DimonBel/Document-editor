@@ -1,8 +1,11 @@
 import { useState } from 'react';
-import { Button, Tooltip } from 'antd';
+import { Button, Spin, Tooltip } from 'antd';
 import { LogoutOutlined, ShareAltOutlined } from '@ant-design/icons';
 import { useRoomStore } from '../store/roomStore';
-import { useCollaboration } from '../features/collaboration/useCollaboration';
+import { useCollabSession } from '../core/collab/useCollabSession';
+import { usePeers } from '../core/collab/presence';
+import { useAccount } from '../features/account/accountContext';
+import { useWhiteboard } from '../features/canvas/useWhiteboard';
 import { WhiteboardCanvas } from '../features/canvas/WhiteboardCanvas';
 import { Toolbar } from '../features/toolbar/Toolbar';
 import { UsersList } from '../features/collaboration/UsersList';
@@ -12,9 +15,11 @@ import { ShareDialog } from '../features/sharing/ShareDialog';
 import '../styles/whiteboard.css';
 
 export function WhiteboardPage() {
-  const { roomId, roomName, connected, leaveRoom } = useRoomStore();
-
-  const { addElement, sendCursor, sendPreview } = useCollaboration();
+  const { roomId, roomName, leaveRoom } = useRoomStore();
+  const { email } = useAccount();
+  const { session, connected, synced } = useCollabSession('room', roomId, email, leaveRoom);
+  const peers = usePeers(session?.provider.awareness);
+  const board = useWhiteboard(synced ? session : null);
 
   const connectionStatus = connected ? 'connected' : 'reconnecting';
 
@@ -58,10 +63,20 @@ export function WhiteboardPage() {
       )}
 
       <div className="wb-stage">
-        <Toolbar />
-        <UsersList />
+        <Toolbar
+          canUndo={board.canUndo}
+          canRedo={board.canRedo}
+          canClear={board.elements.length > 0}
+          onUndo={board.undo}
+          onRedo={board.redo}
+          onClear={board.clear}
+        />
+        <UsersList peers={peers} />
         <ErrorBoundary>
-          <WhiteboardCanvas addElement={addElement} sendCursor={sendCursor} sendPreview={sendPreview} />
+          {synced
+            ? <WhiteboardCanvas elements={board.elements} peers={peers} addElement={board.addElement}
+                sendCursor={board.sendCursor} sendDraft={board.sendDraft} />
+            : <Spin className="wb-stage__loading" aria-label="Loading board" />}
         </ErrorBoundary>
       </div>
     </div>

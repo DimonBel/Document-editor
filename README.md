@@ -39,6 +39,19 @@ schemas, rooms live in MongoDB, and the compiler keeps nothing.
 - **`infra/`** -- docker-compose, Dockerfiles, secret generation.
 - **`frontend/`** -- account and editor UI, with same-origin requests to the gateway.
 
+### Live editing
+
+Documents, LaTeX sources and whiteboards are [Yjs](https://yjs.dev) documents,
+so edits made at the same time, or while offline, merge instead of replacing one
+another. The services speak the `y-websocket` protocol: they check access, store
+each update before passing it on (PostgreSQL for documents, MongoDB for rooms),
+merge stored updates now and then, and relay cursors. A stored document is
+limited to 4 MiB.
+
+Content written before this existed is kept: a room's committed LaTeX becomes the
+first update of the room, and a document's saved HTML is imported by the first
+person who opens it.
+
 The detailed design lives in **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)**.
 
 ---
@@ -55,7 +68,7 @@ Document-editor/
 │   ├── errors/                 # ed-errors       -- AppError + ProblemDetails
 │   ├── observability/          # ed-observability-- tracing + correlation
 │   ├── auth/                   # ed-auth         -- internal tokens + revocation
-│   ├── collab/                 # ed-collab       -- rooms behind the sockets
+│   ├── collab/                 # ed-collab       -- live rooms + Yjs sync
 │   ├── service/                # ed-service      -- startup and shutdown
 │   ├── persistence-postgres/   # ed-...          -- schema pools + outbox
 │   ├── persistence-mongo/      # ed-...          -- MongoDB conventions

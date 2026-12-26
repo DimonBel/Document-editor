@@ -1,22 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
 import { Stage, Layer } from 'react-konva';
 import { useCanvasStore } from '../../store/canvasStore';
-import { useCollabStore } from '../../store/collabStore';
 import { getTool } from './tools/registry';
 import { renderElement } from './renderElement';
 import { useDrawing } from './useDrawing';
 import { LiveCursors } from '../collaboration/LiveCursors';
-import { Point } from '../../types';
+import type { Peer } from '../../core/collab/presence';
+import type { DraftResult, DrawElement, Point } from '../../types';
 import Konva from 'konva';
 import '../../styles/whiteboard-canvas.css';
 
 interface WhiteboardCanvasProps {
+  elements: DrawElement[];
+  peers: Peer[];
   addElement: (type: string, data: Record<string, unknown>) => void;
-  sendCursor: (pos: Point) => void;
-  sendPreview: (draft: import('../../types').DraftResult | null) => void;
+  sendCursor: (pos: Point | null) => void;
+  sendDraft: (draft: DraftResult | null) => void;
 }
 
-export function WhiteboardCanvas({ addElement, sendCursor, sendPreview }: WhiteboardCanvasProps) {
+export function WhiteboardCanvas({ elements, peers, addElement, sendCursor, sendDraft }: WhiteboardCanvasProps) {
   const stageRef = useRef<Konva.Stage | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -31,18 +33,17 @@ export function WhiteboardCanvas({ addElement, sendCursor, sendPreview }: Whiteb
     return () => observer.disconnect();
   }, []);
 
-  const { elements, liveElement, activeTool } = useCanvasStore();
-  const { remotePreviews, cursors } = useCollabStore();
+  const { activeTool } = useCanvasStore();
 
-  const { onPointerDown, onPointerMove, onPointerUp } = useDrawing(stageRef, {
+  const { liveElement, onPointerDown, onPointerMove, onPointerUp, onPointerLeave } = useDrawing(stageRef, {
     addElement,
     sendCursor,
-    sendPreview,
+    sendDraft,
   });
 
   const cursor = getTool(activeTool).cursor;
 
-  const remotePreviewElements = Object.values(remotePreviews);
+  const others = peers.filter((peer) => !peer.isSelf);
 
   return (
     <div ref={containerRef} className="canvas-root" style={{ cursor }}>
@@ -57,14 +58,15 @@ export function WhiteboardCanvas({ addElement, sendCursor, sendPreview }: Whiteb
           onTouchStart={onPointerDown}
           onTouchMove={onPointerMove}
           onTouchEnd={onPointerUp}
+          onMouseLeave={onPointerLeave}
         >
           <Layer>
             {elements.map((el) => renderElement(el))}
             {liveElement && renderElement(liveElement)}
-            {remotePreviewElements.map((el, i) => renderElement({ ...el, id: `remote_${el.id}_${i}` }))}
+            {others.map(({ clientId, draft }) => draft && renderElement({ ...draft, id: `draft_${clientId}` }))}
           </Layer>
 
-          <LiveCursors cursors={cursors} />
+          <LiveCursors peers={others} />
         </Stage>
       )}
     </div>

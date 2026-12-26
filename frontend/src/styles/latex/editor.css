@@ -10,6 +10,18 @@
   flex-direction: column;
 }
 
+.ltx-source-host {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+}
+
+/* Where the others are typing. */
+.ltx-editor-body--cm .cm-ySelectionInfo {
+  opacity: 1;
+  font-family: var(--font-sans);
+}
+
 .ltx-editor-body--cm .cm-editor {
   flex: 1;
   height: 100%;
@@ -149,4 +161,8 @@
 .ltx-symbol-btn:hover {
   background: var(--color-brand-50);
   border-color: var(--color-brand-200);
+}
+
+.ltx-source-loading {
+  margin: auto;
 }

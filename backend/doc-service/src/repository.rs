@@ -149,24 +149,14 @@ pub async fn remove_member(pool: &PgPool, document: Uuid, user: Uuid) -> sqlx::R
     Ok(removed.rows_affected() == 1)
 }
 
-pub async fn content(pool: &PgPool, document: Uuid) -> sqlx::Result<String> {
-    let content = sqlx::query_scalar("SELECT content FROM document_content WHERE document_id = $1")
-        .bind(document)
-        .fetch_optional(pool)
-        .await?;
-    Ok(content.unwrap_or_default())
-}
-
-/// Returns false when the document no longer exists.
-pub async fn save_content(pool: &PgPool, document: Uuid, content: &str) -> sqlx::Result<bool> {
-    let saved = sqlx::query(
-        "INSERT INTO document_content (document_id, content)
-         SELECT id, $2 FROM documents WHERE id = $1 AND is_deleted = false
-         ON CONFLICT (document_id) DO UPDATE SET content = EXCLUDED.content, updated_at = now()",
+/// The HTML saved before collaboration, while nothing newer has been written.
+pub async fn legacy_content(pool: &PgPool, document: Uuid) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar(
+        "SELECT content FROM document_content
+         WHERE document_id = $1 AND content <> ''
+           AND NOT EXISTS (SELECT 1 FROM document_updates WHERE document_id = $1)",
     )
     .bind(document)
-    .bind(content)
-    .execute(pool)
-    .await?;
-    Ok(saved.rows_affected() == 1)
+    .fetch_optional(pool)
+    .await
 }

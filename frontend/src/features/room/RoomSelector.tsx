@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Card, Input, Button, Divider, Space, Typography, message } from 'antd';
 import { EnterOutlined } from '@ant-design/icons';
 import { useRoomStore } from '../../store/roomStore';
+import { useAccount } from '../account/accountContext';
 import { useRoomList } from './useRoomList';
 import { CreateRoomForm } from './CreateRoomForm';
 import { RoomList } from './RoomList';
@@ -11,7 +12,8 @@ import '../../styles/room-selector.css';
 const { Title, Text } = Typography;
 
 export function RoomSelector() {
-  const { clientName, joinRoom } = useRoomStore();
+  const { joinRoom } = useRoomStore();
+  const { email } = useAccount();
   const { rooms, loading, error, createRoom, getRoom, refresh } = useRoomList();
   const [joinId, setJoinId] = useState('');
   const [joining, setJoining] = useState(false);
@@ -41,7 +43,7 @@ export function RoomSelector() {
         <header className="rs-heading">
           <Title level={2} className="rs-title">Whiteboard</Title>
           <Text type="secondary">
-            Create a room or join an active one to draw together. Signed in as <strong>{clientName}</strong>.
+            Create a room or join an active one to draw together. Signed in as <strong>{email}</strong>.
           </Text>
         </header>
 

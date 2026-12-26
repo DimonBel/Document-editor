@@ -16,14 +16,12 @@ type Props = {
   handleCreateRoom: () => void;
   handleJoinRoom: (room: RoomInfo) => void;
   handleCommit: () => void;
-  clientName: string;
   source: string;
-  annotationCount: number;
 };
 
 export function LatexRoomDialogs({ showRoomModal, setShowRoomModal, showCommitModal, setShowCommitModal,
   roomId, currentRoomName, roomName, setRoomName, rooms, loadingRooms, handleLeaveRoom,
-  handleCreateRoom, handleJoinRoom, handleCommit, clientName, source, annotationCount }: Props) {
+  handleCreateRoom, handleJoinRoom, handleCommit, source }: Props) {
   return (
     <>
       <Modal
@@ -61,10 +59,7 @@ export function LatexRoomDialogs({ showRoomModal, setShowRoomModal, showCommitMo
                   <List.Item
                     actions={[<Button key="join" onClick={() => handleJoinRoom(room)}>Join</Button>]}
                   >
-                    <List.Item.Meta
-                      title={room.name}
-                      description={room.client_count !== undefined ? `${room.client_count} collaborators` : undefined}
-                    />
+                    <List.Item.Meta title={room.name} />
                   </List.Item>
                 )}
               />
@@ -80,9 +75,8 @@ export function LatexRoomDialogs({ showRoomModal, setShowRoomModal, showCommitMo
         onOk={handleCommit}
         okText="Commit"
       >
-        <p>Commit all changes from <strong>{clientName}</strong></p>
+        <p>Save the current source as a point in the history of <strong>{currentRoomName}</strong>.</p>
         <p>LaTeX content: {source.length} characters</p>
-        <p>Annotations: {annotationCount} drawings</p>
       </Modal>
     </>
   );

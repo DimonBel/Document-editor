@@ -2,8 +2,16 @@
 name = "ed-collab"
 version.workspace = true
 edition.workspace = true
-description = "In-process rooms for the collaboration sockets."
+description = "Live collaboration: rooms and the Yjs sync protocol over WebSockets."
 
 [dependencies]
+axum = { workspace = true }
 tokio = { workspace = true }
+tracing = { workspace = true }
 uuid = { workspace = true }
+# 0.27 and later need a newer compiler than rust-toolchain.toml pins.
+yrs = { version = "0.26", features = ["sync"] }
+
+[dev-dependencies]
+futures-util = { workspace = true }
+tokio-tungstenite = { workspace = true }

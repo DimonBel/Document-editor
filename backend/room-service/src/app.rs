@@ -7,8 +7,7 @@ use axum::{
     Router,
 };
 use ed_auth::{IdentityClient, ServiceAuth};
-use ed_collab::Hub;
-use std::sync::Arc;
+use ed_collab::{Frame, Hub};
 use tower_http::trace::TraceLayer;
 
 use crate::config::Config;
@@ -16,6 +15,7 @@ use crate::handlers::{
     add_member, commit_latex, create_room, delete_room, get_room, list_members, list_rooms,
     remove_member,
 };
+use crate::log::RoomLog;
 use crate::repository::RoomRepository;
 use crate::service::RoomService;
 use crate::ws::ws_handler;
@@ -23,7 +23,8 @@ use crate::ws::ws_handler;
 #[derive(Clone)]
 pub struct AppState {
     pub rooms: RoomService,
-    pub hub: Hub<Arc<str>>,
+    pub hub: Hub<Frame>,
+    pub log: RoomLog,
 }
 
 pub async fn run() -> anyhow::Result<()> {
@@ -31,6 +32,8 @@ pub async fn run() -> anyhow::Result<()> {
     ed_observability::init_tracing("room-service", true);
 
     let database = ed_persistence_mongo::MongoDb::connect(&cfg.mongo_url, "ed").await?;
+    let log = RoomLog::new(&database);
+    log.create_indexes().await?;
     let repository = RoomRepository::new(database);
     repository.create_indexes().await?;
 
@@ -38,6 +41,7 @@ pub async fn run() -> anyhow::Result<()> {
     let app = AppState {
         rooms: RoomService::new(repository, identity),
         hub: Hub::default(),
+        log,
     };
 
     // Every route except the health check needs a gateway token naming the user.

@@ -1,6 +1,5 @@
-import type { RoomInfo } from '../../types';
+import type { CommitInput, RoomInfo } from '../../types';
 import { requestJson } from './request';
-import type { CommitEntry } from '../../store/latexStore';
 
 export { ApiError } from './request';
 
@@ -13,7 +12,7 @@ export const roomsApi = {
     method: 'POST',
     body: JSON.stringify({ name }),
   }),
-  commit: (roomId: string, commit: CommitEntry) => requestJson<RoomInfo>(`${BASE}/${encodeURIComponent(roomId)}/commits`, {
+  commit: (roomId: string, commit: CommitInput) => requestJson<RoomInfo>(`${BASE}/${encodeURIComponent(roomId)}/commits`, {
     method: 'POST',
     body: JSON.stringify(commit),
   }),
