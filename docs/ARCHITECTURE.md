@@ -1,332 +1,216 @@
-# Document-editor -- Architecture
+# Architecture
 
-> This document describes the service-oriented refactor of `Document-editor`
-> (originally a single Rust binary + a React frontend). The pattern borrows
-> from RPBI: a thin layer of **reusable packages** (the "DULL" services)
-> composed by **thin backend services** that talk to each other over a
-> message broker, fronted by a **Python gateway** that the SPA calls.
+How the editor works today: its parts, how they talk to each other, what they
+store and what limits them. To run it, see the [README](../README.md).
 
-## Goals
+## 1. The parts
 
-1. **Reusability** -- cross-service concerns (auth, persistence, message
-   contracts, observability) live in stable Rust crates that any service can
-   compose. New services add zero new broker/db glue.
-2. **Polyglot** -- the gateway is Python (best-in-class for HTTP
-   reverse-proxy + auth + WS), the heavy domain logic stays in Rust
-   (CRDTs, LaTeX).
-3. **Polyglot persistence** -- choose the right tool per use case:
-   Postgres for transactional + outbox, MongoDB for free-form snapshots,
-   Redis for cache and rate-limit.
-4. **At-least-once events with idempotent consumers** -- the outbox
-   pattern + transactional commit guarantees no event is lost when a
-   business write succeeds.
-5. **Local dev = `docker compose up`** -- the whole stack is reproducible
-   on a laptop with one command.
-6. **Master stays green** -- the legacy app continues to work; refactor
-   is delivered incrementally on a side branch.
-
-## Layered architecture
-
-```
-              ┌───────────────────────────────────────────┐
-              │             frontend (SPA)                │
-              │   React + Vite + Ant Design (unchanged)  │
-              └─────────────────────┬─────────────────────┘
-                                    │ /api, /ws (HTTPS in prod)
-                                    ▼
-              ┌───────────────────────────────────────────┐
-              │              gateway (Python)            │
-              │ ┌─────────┐ ┌────────┐ ┌───────────────┐   │
-              │ │ routers │ │adaptors│ │  middleware   │   │
-              │ │  /auth  │ │ rabbit │ │   auth        │   │
-              │ │  /api/* │ │ mongo  │ │   rate-limit  │   │
-              │ │  /ws/*  │ │ redis  │ │   idempotency │   │
-              │ │  /sse   │ │        │ │   correlation │   │
-              │ └─────────┘ └────────┘ └───────────────┘   │
-              └──────────┬─────────────┬──────────────┬────┘
-                         │             │              │
-                         ▼             ▼              ▼
-            ┌──────────────────┐ ┌─────────────┐ ┌──────────────────┐
-            │  room-service    │ │ doc-service │ │  latex-service   │
-            │  (Rust · axum)   │ │ (Rust·axum) │ │  (Rust · axum)   │
-            │  WS /ws/room/{id}│ │WS /ws/doc/{i}│ │ HTTP /latex/...  │
-            │  Mongo + PG      │ │ Postgres    │ │  pdflatex + DOCX │
-            └────────┬─────────┘ └──────┬──────┘ └────────┬─────────┘
-                     │                  │                 │
-                     └──────────────────┬┴────────────────┘
-                                        │
-                                        ▼
-                            ┌──────────────────────────┐
-                            │      ed.events (topic)   │
-                            │      ed.events.dlx (DLX) │
-                            └──────────────────────────┘
-                                        │
-        ┌──────────────────┬─────────────┼─────────────┬─────────────────┐
-        ▼                  ▼             ▼             ▼                 ▼
-   ed.room-service    ed.doc-service ed.latex-service  ed.audit     ed.realtime-gateway
-   (queue)            (queue)         (queue)         (queue)        (queue)
+```mermaid
+flowchart LR
+  B["Browser<br/>React app"] -->|"HTTP + WebSocket<br/>:5173"| N["nginx<br/>(frontend)"]
+  N -->|"/auth /api /ws"| G["gateway"]
+  G --> I["identity-service"]
+  G --> D["doc-service"]
+  G --> R["room-service"]
+  G --> L["latex-service"]
+  D -.->|"look up by email"| I
+  R -.->|"look up by email"| I
+  G --> RD[("Redis")]
+  I --> PG[("PostgreSQL")]
+  D --> PG
+  R --> MG[("MongoDB")]
+  D --> MQ{{"RabbitMQ"}}
 ```
 
-## Crate dependency graph (no cycles)
+The gateway and the services are written in Rust (axum), and each part runs in
+its own container. Only nginx (`127.0.0.1:5173`) and the gateway (`127.0.0.1:8080`) are
+published to the host.
 
-```
-errors  domain  contracts  observability
-   │      │         │            │
-   └──────┴────┬────┴────────────┘
-              ▼
-   auth  cache  persistence-mongo
-              │
-              ▼
-       persistence-postgres
-              │
-              ▼
-       messaging-rabbitmq
-              │
-              ▼
-      backend/{room,doc,latex}-service
-```
+| Part | What it does | What it stores |
+|---|---|---|
+| nginx | Serves the built React app, forwards `/auth`, `/api` and `/ws`, sets the security headers | nothing |
+| gateway | The only way into the backend: sessions, origin check, rate limits, idempotency, HTTP and WebSocket proxy | Redis: sessions, rate-limit counters, replayed responses |
+| identity-service | Accounts and password checks (Argon2id) | PostgreSQL, schema `identity` |
+| doc-service | Text documents, who may open them, live editing | PostgreSQL, schema `documents` |
+| room-service | Rooms, shared by the whiteboard and LaTeX, live editing, saved versions | MongoDB, database `ed` |
+| latex-service | Compiles to PDF (`pdflatex`) and DOCX (`pandoc`) | nothing |
 
-The arrows are `Cargo.toml` `[dependencies]` edges; reversing any of them
-breaks the workspace.
+Each service owns its data. No service reads another's tables or collections.
 
-## Reusable packages (`packages/`)
+## 2. Who is asking
 
-### `ed-domain`
-
-Pure types. **No broker/db/auth imports.** The only allowed crates are
-`thiserror`, `serde`, `uuid`, `chrono`.
-
-Public surface:
-- `Entity<TId>`, `AuditableEntity<TId>`, `IRowStamped`, `IAggregateRoot`
-- `ValueObject` (abstract trait)
-- `RoomId`, `DocumentId`, `UserId`, `ClientId` (UUID newtypes)
-- `Room`, `Document` (aggregates; their methods enforce invariants)
-- `DomainError` (Validation, NotFound, Conflict, Unauthorized, Forbidden,
-  Invariant)
-
-### `ed-contracts`
-
-Wire types. **Zero runtime deps beyond `serde` / `uuid` / `chrono`.** This
-is the only crate shared between Rust services and the Python gateway
-(via JSON Schema).
-
-Public surface:
-- `EventMessage<T>` envelope (`id`, `occurred_at`, `service_name`,
-  `module_id`, `event_name`, `topic`, `correlation_id`, `schema_version`,
-  `data: Option<T>`) -- serializes to snake_case fields like
-  `occurredAt`, `correlationId`.
-- `Topics` partial modules per bounded context (`room`, `document`,
-  `latex`, `audit`).
-- Event payload records under `events::{room,document,latex,audit}`.
-- JSON Schema at `packages/contracts/schema/event_message.schema.json` --
-  the Python gateway generates Pydantic models from this.
-
-### `ed-errors`
-
-`AppError` enum + RFC-7807 `ProblemDetails`. `From` impls for `sqlx::Error`,
-`mongodb::error::Error`, `lapin::Error`, `serde_json::Error`.
-
-Status code mapping:
-| Variant                       | Status |
-|-------------------------------|--------|
-| `Domain::NotFound`            | 404    |
-| `Domain::Validation`          | 422    |
-| `Domain::Conflict`            | 409    |
-| `Domain::Unauthorized`        | 401    |
-| `Domain::Forbidden`           | 403    |
-| `Domain::Invariant`           | 400    |
-| `AppError::NotFound`          | 404    |
-| `AppError::Validation`        | 422    |
-| `AppError::Auth`              | 401    |
-| `AppError::Infra` / `Broker`  | 502    |
-| `AppError::Internal`          | 500    |
-
-### `ed-observability`
-
-`init_tracing(service_name, json)` and `correlation::*` helpers. The
-`Once` guard makes init idempotent -- safe to call from every service
-entry-point and from tests.
-
-### `ed-auth`
-
-`JwtVerifier` (HS256 or RS256, JWKS), `CurrentUser` axum extractor
-(reads `Authorization: Bearer ...`), `Role` enum, `Scope` newtype.
-
-### `ed-cache`
-
-`deadpool-redis` wrapper, token-bucket `RateLimiter` (Redis Lua-ready),
-`Session<T>` helper.
-
-### `ed-persistence-postgres`
-
-- `PlatformDb` (sqlx::PgPool wrapped)
-- `OutboxMessage` + `OutboxStore` trait with `EfOutboxStore` impl
-- `RowStamp` columns + `sqlx::migrate!` based migration
-- `make_outbox(topic, aggregate_type, aggregate_id, &EventMessage<T>)`
-  factory
-
-### `ed-persistence-mongo`
-
-- `MongoDb` connection helper
-- `MongoRepo<T>` (collection name via `T::COLLECTION`, conventions
-  for `created_at`/`updated_at`/`is_deleted`/`deleted_at`)
-- `AuditFields` struct + soft-delete / touch
-
-### `ed-messaging-rabbitmq`
-
-- `IEventBus` trait (`publish<T>`)
-- `RabbitEventBus` (lapin, topic exchange, publisher confirms)
-- `TypeObjectResolver` (header-driven dispatch)
-- `Topology` declarator (declares exchanges/queues/bindings from JSON)
-- `OutboxRelayService` (background loop: claim from Postgres outbox ->
-  publish to RabbitMQ -> mark sent / retry / dead-letter)
-
-## Transactional outbox
-
-```
-1. Business code mutates entities and calls
-   outbox.append(make_outbox(topic, agg_type, agg_id, &event)).
-2. SaveChanges commits business rows + outbox row in the SAME transaction.
-3. OutboxRelayService (background) does:
-     a. SELECT * FROM outbox_messages WHERE status IN (0,1) AND
-        next_attempt_at <= now() FOR UPDATE SKIP LOCKED LIMIT N
-     b. for each row: publish to RabbitMQ with mandatory=true +
-        confirm-select
-     c. on broker ack: mark sent; on nack/timeout: mark failed with
-        exponential backoff; after MAX_ATTEMPTS: dead-letter
-4. Consumers must dedupe on OutboxMessage.Id (at-least-once delivery).
+```mermaid
+sequenceDiagram
+  participant B as Browser
+  participant G as gateway
+  participant I as identity-service
+  participant S as doc / room / latex
+  B->>G: POST /auth/login
+  G->>I: check the password (gateway secret)
+  I-->>G: user id and email
+  G-->>B: cookie ed_session (HttpOnly, SameSite=Strict, 8 h)
+  B->>G: any later request, with the cookie
+  G->>G: look the session up in Redis, check the origin
+  G->>S: the request, with a token naming the user
+  S->>S: verify the token, then check membership
 ```
 
-## RabbitMQ topology
+- The gateway strips whatever credentials the browser sent and adds a token that
+  names the user, is valid for 60 seconds, and is signed with a secret only the
+  addressed service holds. A service cannot use what it receives against another.
+- The `Origin` header must match `EDITOR_ORIGIN` for every request that changes
+  something, for every socket and for any request that sends the header.
+- Looking accounts up by email (to share something) uses a separate secret that
+  cannot register or verify anybody.
 
-See [`infra/docker/rabbit/definitions.json`](../infra/docker/rabbit/definitions.json).
+### Access to a document or room
 
-| Exchange          | Type   | Purpose                      |
-|-------------------|--------|------------------------------|
-| `ed.events`       | topic  | All domain events            |
-| `ed.events.dlx`   | topic  | Dead-letter exchange         |
+Each has a list of members with the role `owner` or `member`. Every member can
+read, edit, rename and leave; only the owner can invite, remove others and
+delete. Somebody who is not a member gets the same answer as for something that
+does not exist.
 
-Queues + bindings:
-- `ed.room-service`     <- `room.*`
-- `ed.doc-service`      <- `document.*`
-- `ed.latex-service`    <- `latex.*`
-- `ed.audit`            <- `#.audit.recorded`
-- `ed.realtime-gateway` <- `*` (catch-all, drives the SSE fanout)
+Open sockets follow the same rules. A service closes them with `4403` when a
+member is removed or the item deleted, and the gateway closes them with `4401`
+when the session is signed out (at once) or expires (checked every 30 s).
 
-Routing-key convention: `<bounded-context>.<aggregate>.<event>`.
+## 3. Live editing
 
-## Services (`backend/`)
+Documents, LaTeX sources and whiteboards are [Yjs](https://yjs.dev) documents.
+The browser uses `y-websocket`; the services use `yrs`. Concurrent and offline
+edits merge without a winner.
 
-Each is a thin `axum` binary that:
+```mermaid
+sequenceDiagram
+  participant A as Editor A
+  participant S as doc-service or room-service
+  participant B as Editor B
+  A->>S: open socket (membership checked)
+  S-->>A: sync step 1 (what the server has)
+  A->>S: sync step 1 (what A has)
+  S-->>A: sync step 2 (what A lacks)
+  A->>S: update
+  S->>S: append to the log
+  S-->>B: update
+  S-->>A: stored (custom message 100)
+  A->>S: awareness (cursor, name)
+  S-->>B: awareness, relayed and never stored
+```
 
-1. Loads config from env (HOST, PORT, DATABASE_URL, MONGO_URL, REDIS_URL,
-   RABBITMQ_URL, SERVICE_NAME).
-2. Calls `ed_observability::init_tracing("svc-name", true)`.
-3. Connects to Postgres, Mongo, Redis, RabbitMQ.
-4. Starts the `OutboxRelayService` (publisher side).
-5. Mounts the HTTP routes (`/healthz`, `/api/...`).
-6. Mounts the WS routes (where applicable: `room-service`,
-   `doc-service`).
-7. Starts the consumer workers for its bounded context.
-8. Listens on `:8080`.
+- **Stored before shown.** An update is written to the log before anybody else
+  receives it. The `stored` message is what turns the editor's badge to "Saved".
+- **One log per item.** `documents.document_updates` in PostgreSQL,
+  `room_updates` in MongoDB. A log with more than 200 entries is merged into one
+  the next time somebody opens it.
+- **What a document holds.** A text document is one rich-text fragment (TipTap).
+  A room holds a text named `latex`, an array of shapes and a map of how far each
+  shape has been moved.
+- **Older content.** A room's LaTeX saved before Yjs becomes its first update. A
+  document's saved HTML is imported by the first person who opens it.
+- **Versions.** "Save version" stores a copy of the LaTeX source in the room,
+  separately from the log. The newest 50 are kept.
 
-### `room-service`
+### One instance of each service
 
-REST: `POST /api/rooms`, `GET /api/rooms/{id}`, `GET /api/rooms`.
-WS: `GET /ws/room/{id}` -- CRDT whiteboard, ported from the legacy
-`backend/src/crdt/state.rs` with an O(log n) BTreeMap ordering improvement.
+Who is connected to which document is kept in the memory of the process
+(`packages/collab/src/hub.rs`). Two copies of `doc-service` or `room-service`
+would not see each other's editors. Running more than one needs a shared
+publish/subscribe channel first.
 
-### `doc-service`
+## 4. LaTeX
 
-REST: `POST /api/documents`, `GET /api/documents/{id}`,
-`GET /api/documents`.
-WS: `GET /ws/doc/{id}` -- rich-text CRDT, finally wired in (the
-existing `backend/src/documents/crdt.rs` was previously unused).
+There are two renderers, and they do not give identical results.
 
-### `latex-service`
+| | Preview pane, "Save as PDF" | "Compile with LaTeX", "Save as DOCX" |
+|---|---|---|
+| Runs in | the browser | latex-service |
+| How | text rules and KaTeX | `pdflatex` or `pandoc` |
+| Result | an approximation | the real thing |
 
-REST: `POST /api/latex/compile`, `POST /api/latex/to-docx`. Async API:
-publish `latex.compile_requested`; consumer compiles and publishes
-`latex.compile.{succeeded,failed}` or `latex.docx.{generated,failed}`.
+**Preview.** The source may have been written by somebody else, so it is rendered
+in a frame with `sandbox="allow-scripts"`: it has an opaque origin and cannot
+reach the application or its cookie. The frame is one self-contained file, built
+by `frontend/scripts/build-preview.mjs`, whose content security policy allows no
+requests and only the scripts it was built with.
 
-`texlive-latex-base` and friends are baked into the runtime image
-(via `INSTALL_TEX=1` build arg on `Dockerfile.rust-service`).
+**Compiler.** Each run gets an empty temporary directory, no shell escape,
+restricted file access and a time limit. The container is read-only with a
+memory and process limit. One compilation per user at a time.
 
-## Gateway (`gateway/`)
+## 5. Events
 
-Python FastAPI app. Single entrypoint for the SPA.
+doc-service records `document.created`, `.updated` and `.deleted` in an
+`outbox_messages` table, and a background task publishes them to the RabbitMQ
+exchange `ed.events`.
 
-### Routers
+**Nothing consumes them.** The pipeline is a starting point for features such as
+notifications or an audit log. Until one exists, RabbitMQ could be removed
+without any visible change.
 
-| Router                | Prefix          | Responsibility                                |
-|-----------------------|-----------------|-----------------------------------------------|
-| `auth`                | `/auth`         | RS256 JWT issuer, JWKS endpoint               |
-| `api`                 | `/api/v1`       | Reverse-proxy to upstream services            |
-| `ws`                  | `/ws`           | WebSocket proxy (auth + bidirectional)       |
-| `realtime`            | `/api/realtime` | RabbitMQ -> Server-Sent Events fanout         |
-| `health`              | `/healthz`      | Liveness probe + JWKS endpoint                |
+## 6. Limits
 
-### Adapters
+| Limit | Value |
+|---|---|
+| Stored document or room | 4 MiB, then the socket closes with `4413` |
+| Saved version | 256 KiB each, 50 per room |
+| Owned documents / rooms | 1000 / 200 |
+| Members per item | 50 |
+| LaTeX source / compile time / output | 1 MiB / 30 s / 16 MiB |
+| People compiling or waiting to | 8 |
+| Sign-in and registration | 10 per minute |
+| Writes / reads / compilations | 60 / 300 / 20 per minute |
+| New sockets | 60 per minute |
 
-- `adapters/rabbit.py` -- `aio-pika` connection, consumer for `room.*`
-- `adapters/mongo.py` -- `motor` async driver
-- `adapters/redis.py` -- `redis.asyncio` (cache, rate-limit, idempotency)
-- `adapters/postgres.py` -- `asyncpg` pool (auth, sessions)
+Rate limits count per signed-in user, or per address before signing in. A write
+sent with an `Idempotency-Key` header is answered from Redis if repeated within
+24 hours.
 
-### Middleware
+## 7. Code
 
-- `middleware/auth.py` -- validates `Authorization: Bearer ...`
-- `middleware/rate_limit.py` -- per-key token bucket (Redis Lua)
-- `middleware/idempotency.py` -- `Idempotency-Key` header replay
-- `middleware/correlation.py` -- `X-Correlation-Id` propagation
-- `middleware/logging.py` -- structured logs
+### Shared crates (`packages/`)
 
-## Configuration
+| Crate | Contents |
+|---|---|
+| `ed-domain` | Ids, names and other types with rules, without I/O |
+| `ed-contracts` | Event envelope and topics |
+| `ed-errors` | `AppError` and problem responses |
+| `ed-auth` | Internal tokens, the check that requires one, account lookup, revocations |
+| `ed-collab` | The socket session, the in-process hub and the Yjs operations |
+| `ed-service` | Listening and shutting down |
+| `ed-observability` | Logging setup |
+| `ed-persistence-postgres` | Connecting, the outbox |
+| `ed-persistence-mongo` | Connecting, repository conventions |
+| `ed-messaging-rabbitmq` | Publishing and the outbox relay |
 
-All configuration flows through env vars; see `infra/.env.example`.
+Inside a service the layers are `handlers` (HTTP) → `service` (rules) →
+`repository` (queries), with `app.rs` wiring them.
 
-| Variable                       | Used by         | Default                                |
-|--------------------------------|-----------------|----------------------------------------|
-| `DATABASE_URL`                 | Rust services   | `postgres://ed:ed@postgres:5432/ed`    |
-| `MONGO_URL`                    | Rust services   | `mongodb://mongo:27017/ed`             |
-| `REDIS_URL`                    | Rust + gateway  | `redis://redis:6379`                   |
-| `RABBITMQ_URL`                 | Rust + gateway  | `amqp://guest:guest@rabbit:5672/`      |
-| `JWT_ISSUER`                   | gateway         | `ed-gateway`                           |
-| `JWT_AUDIENCE`                 | gateway         | `ed-services`                          |
-| `INTERNAL_SERVICE_TOKEN_SECRET`| gateway         | `changeme` (override in prod!)         |
-| `RUST_LOG`                     | Rust services   | `info,<crate>=debug,tower_http=info`   |
+### Frontend (`frontend/src/`)
 
-## Operations
+| Folder | Contents |
+|---|---|
+| `app/` | Routes, shell, theme and colours |
+| `pages/` | One component per route |
+| `features/` | Account, documents, rooms, sharing, canvas, LaTeX |
+| `core/api/` | REST calls |
+| `core/collab/` | The Yjs connection, presence and shared values |
+| `shared/` | Components used by several features |
 
-See `README.md` for the operator runbook (logs, restart, reset, etc.).
+Server data is cached with TanStack Query, shared content lives in Yjs, and the
+only other global state is the whiteboard's tool settings (Zustand).
 
-## Decisions and trade-offs
+## 8. Configuration
 
-- **axum vs actix-web** -- we switched the new services to `axum` because
-  it composes cleanly with `lapin` and `tokio_util::CancellationToken`
-  (the legacy `actix-web` actor runtime doesn't share with `lapin`).
-- **RabbitMQ over Kafka** -- chosen for topic-exchange ergonomics,
-  out-of-the-box dead-letter exchanges, and the fact that the operation
-  scale does not require Kafka's partition-tier throughput.
-- **Polyglot DB** -- Postgres for transactional + outbox, Mongo for
-  free-form snapshots, Redis for cache + rate-limit. The repository
-  pattern hides this per-aggregate.
-- **One `outbox_messages` table per service** -- not a shared database
-  per service. Each service owns its outbox and the corresponding
-  business tables. (Inter-service events go through the broker only.)
-- **Service-to-service auth via internal HMAC tokens** -- swapped for
-  mTLS in production.
+`infra/gen-env.sh` (or `.ps1`) writes the secrets and passwords into
+`infra/.env`; [`infra/.env.example`](../infra/.env.example) lists them. The
+services refuse to start without them.
 
-## Open questions / future work
+## 9. Not there yet
 
-- Real testcontainer tests (CI). The current `tests/` directories hold
-  property-based unit tests; integration tests are scaffolded and run
-  against testcontainers in CI.
-- Helm charts for production (the compose file is dev-only).
-- `auth-service` (a real Rust OIDC issuer, mirroring RPBI's
-  `identity-service`) -- the Python gateway currently owns user
-  creation; we may split.
-  honored by tracing-subscriber; downstream exporters need to be set
-  up per environment).
-- CRDT snapshot persistence in `doc-service` (every 100 ops or 5 sec
-  per the design; not yet implemented).
+The compose stack is for development. Before real use it needs:
+
+- TLS in front of nginx;
+- metrics and alerting (there are structured logs and health checks only);
+- backups of PostgreSQL and MongoDB;
+- the shared channel described in section 3, to run more than one instance;
+- email verification and password reset.
