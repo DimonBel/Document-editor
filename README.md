@@ -74,6 +74,7 @@ Document-editor/
 │   ├── docker/Dockerfile.rust-service  # shared for all Rust services + gateway
 │   └── gen-env.{sh,ps1}        # writes infra/.env with random secrets
 ├── frontend/                   # Vite + React
+├── postman/                    # API collection and local environment
 ├── docs/
 │   ├── ARCHITECTURE.md
 │   └── refactor/done/          # per-issue tracking records
@@ -134,6 +135,19 @@ To **tear down and reset data**:
 ```bash
 docker compose -f infra/docker-compose.yml down -v
 ```
+
+### Try the API with Postman
+
+Import both files from [`postman/`](postman/):
+
+- `Document-Editor.postman_collection.json`: every public endpoint, with tests,
+  in an order that runs from top to bottom.
+- `local.postman_environment.json`: the address of the local stack. Select it
+  before running.
+
+Test accounts and ids are generated and saved as collection variables, and the
+session cookie is kept by Postman, so nothing has to be copied by hand.
+WebSocket addresses are listed in the collection's description.
 
 ### What's running, and where
 
