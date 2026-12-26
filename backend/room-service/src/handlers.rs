@@ -15,7 +15,7 @@ use axum::{
 use ed_cache::Cache;
 use ed_domain::{DomainError, Room, UserId};
 use ed_errors::AppError;
-use ed_persistence_mongo::{AuditFields, MongoRepo, CollectionName};
+use ed_persistence_mongo::{AuditFields, CollectionName, MongoRepo};
 use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -88,9 +88,7 @@ impl From<&RoomDoc> for RoomOut {
     }
 }
 
-pub async fn list_rooms(
-    State(state): State<RoomAppState>,
-) -> Result<Json<Vec<RoomOut>>, AppError> {
+pub async fn list_rooms(State(state): State<RoomAppState>) -> Result<Json<Vec<RoomOut>>, AppError> {
     if let Ok(Some(cached)) = state.cache.get::<Vec<RoomOut>>("rooms:list").await {
         return Ok(Json(cached));
     }
@@ -140,8 +138,12 @@ pub async fn commit_latex(
     Path(id): Path<Uuid>,
     Json(commit): Json<LatexCommit>,
 ) -> Result<Json<RoomOut>, AppError> {
-    if commit.id.is_empty() || commit.id.len() > 128 || commit.author.len() > 256
-        || commit.latex_content.len() > 1_048_576 || commit.annotation_count < 0 {
+    if commit.id.is_empty()
+        || commit.id.len() > 128
+        || commit.author.len() > 256
+        || commit.latex_content.len() > 1_048_576
+        || commit.annotation_count < 0
+    {
         return Err(AppError::Validation("invalid commit".into()));
     }
     let value = bson::to_bson(&commit)
@@ -150,8 +152,12 @@ pub async fn commit_latex(
         bson::doc! { "_id": id.to_string(), "commits.id": { "$ne": &commit.id } },
         bson::doc! { "$set": { "latex_source": &commit.latex_content }, "$push": { "commits": value }, "$inc": { "snapshot_seq": 1 } },
     ).await.map_err(|e| AppError::Internal(format!("mongo: {e}")))?;
-    let doc = state.repo.collection().find_one(bson::doc! { "_id": id.to_string() })
-        .await.map_err(|e| AppError::Internal(format!("mongo: {e}")))?
+    let doc = state
+        .repo
+        .collection()
+        .find_one(bson::doc! { "_id": id.to_string() })
+        .await
+        .map_err(|e| AppError::Internal(format!("mongo: {e}")))?
         .ok_or(AppError::NotFound)?;
     let _ = state.cache.delete("rooms:list").await;
     Ok(Json(RoomOut::from(&doc)))
@@ -167,7 +173,7 @@ pub async fn get_room(
         .find_one(bson::doc! { "_id": id.to_string() })
         .await
         .map_err(|e| AppError::Internal(format!("mongo: {e}")))?
-        .ok_or_else(|| AppError::NotFound)?;
+        .ok_or(AppError::NotFound)?;
     Ok(Json(RoomOut::from(&doc)))
 }
 
@@ -175,14 +181,19 @@ pub async fn delete_room(
     State(state): State<RoomAppState>,
     Path(id): Path<Uuid>,
 ) -> Result<impl IntoResponse, AppError> {
-    let exists = state.repo.collection()
+    let exists = state
+        .repo
+        .collection()
         .find_one(bson::doc! { "_id": id.to_string() })
         .await
         .map_err(|e| AppError::Internal(format!("mongo: {e}")))?;
     if exists.is_none() {
         return Err(AppError::NotFound);
     }
-    state.repo.soft_delete(&id.to_string()).await
+    state
+        .repo
+        .soft_delete(&id.to_string())
+        .await
         .map_err(|e| AppError::Internal(format!("mongo: {e}")))?;
     let _ = state.cache.delete("rooms:list").await;
     Ok(StatusCode::NO_CONTENT)

@@ -41,9 +41,9 @@ fn current_user_role_and_scope_checks() {
 // JWT verifier round-trip via HS256
 #[test]
 fn jwt_verifier_hs256_round_trip() {
+    use chrono::{Duration, Utc};
     use ed_auth::{Claims, JwtVerifier};
     use jsonwebtoken::{encode, EncodingKey, Header};
-    use chrono::{Utc, Duration};
 
     let secret = b"unit-test-secret";
     let verifier = JwtVerifier::new_from_secret(secret, "ed-gateway", "ed-services");
@@ -54,12 +54,18 @@ fn jwt_verifier_hs256_round_trip() {
         sub: UserId::new().to_string(),
         iss: "ed-gateway".into(),
         aud: "ed-services".into(),
-        exp, iat,
+        exp,
+        iat,
         roles: vec!["user".into()],
         scopes: vec!["rooms:read".into()],
         correlation_id: Some("trace-1".into()),
     };
-    let token = encode(&Header::default(), &claims, &EncodingKey::from_secret(secret)).unwrap();
+    let token = encode(
+        &Header::default(),
+        &claims,
+        &EncodingKey::from_secret(secret),
+    )
+    .unwrap();
 
     let verified = verifier.verify(&token).unwrap();
     assert_eq!(verified.sub, claims.sub);
@@ -72,40 +78,60 @@ fn jwt_verifier_hs256_round_trip() {
 
 #[test]
 fn jwt_verifier_rejects_wrong_secret() {
+    use chrono::{Duration, Utc};
     use ed_auth::{Claims, JwtVerifier};
     use jsonwebtoken::{encode, EncodingKey, Header};
-    use chrono::{Utc, Duration};
 
     let token_secret = b"a";
     let verifier = JwtVerifier::new_from_secret(b"b", "ed-gateway", "ed-services");
 
     let exp = (Utc::now() + Duration::minutes(5)).timestamp() as usize;
     let claims = Claims {
-        sub: "x".into(), iss: "ed-gateway".into(), aud: "ed-services".into(),
-        exp, iat: Utc::now().timestamp() as usize,
-        roles: vec![], scopes: vec![], correlation_id: None,
+        sub: "x".into(),
+        iss: "ed-gateway".into(),
+        aud: "ed-services".into(),
+        exp,
+        iat: Utc::now().timestamp() as usize,
+        roles: vec![],
+        scopes: vec![],
+        correlation_id: None,
     };
-    let token = encode(&Header::default(), &claims, &EncodingKey::from_secret(token_secret)).unwrap();
+    let token = encode(
+        &Header::default(),
+        &claims,
+        &EncodingKey::from_secret(token_secret),
+    )
+    .unwrap();
 
     assert!(verifier.verify(&token).is_err());
 }
 
 #[test]
 fn jwt_verifier_rejects_expired_token() {
+    use chrono::{Duration, Utc};
     use ed_auth::{Claims, JwtVerifier};
     use jsonwebtoken::{encode, EncodingKey, Header};
-    use chrono::{Utc, Duration};
 
     let secret = b"s";
     let verifier = JwtVerifier::new_from_secret(secret, "ed-gateway", "ed-services");
 
     let exp = (Utc::now() - Duration::minutes(5)).timestamp() as usize;
     let claims = Claims {
-        sub: "x".into(), iss: "ed-gateway".into(), aud: "ed-services".into(),
-        exp, iat: Utc::now().timestamp() as usize,
-        roles: vec![], scopes: vec![], correlation_id: None,
+        sub: "x".into(),
+        iss: "ed-gateway".into(),
+        aud: "ed-services".into(),
+        exp,
+        iat: Utc::now().timestamp() as usize,
+        roles: vec![],
+        scopes: vec![],
+        correlation_id: None,
     };
-    let token = encode(&Header::default(), &claims, &EncodingKey::from_secret(secret)).unwrap();
+    let token = encode(
+        &Header::default(),
+        &claims,
+        &EncodingKey::from_secret(secret),
+    )
+    .unwrap();
 
     assert!(verifier.verify(&token).is_err());
 }
@@ -115,10 +141,14 @@ fn roles_unique_dedupes() {
     use ed_auth::{Claims, JwtVerifier};
     let v = JwtVerifier::new_from_secret(b"s", "iss", "aud");
     let c = Claims {
-        sub: "s".into(), iss: "iss".into(), aud: "aud".into(),
-        exp: 0, iat: 0,
+        sub: "s".into(),
+        iss: "iss".into(),
+        aud: "aud".into(),
+        exp: 0,
+        iat: 0,
         roles: vec!["user".into(), "user".into(), "admin".into()],
-        scopes: vec![], correlation_id: None,
+        scopes: vec![],
+        correlation_id: None,
     };
     let uniq = v.roles_unique(&c);
     assert_eq!(uniq.len(), 2);

@@ -43,6 +43,12 @@ pub struct InMemoryUserStore {
     by_id: Arc<RwLock<HashMap<String, User>>>,
 }
 
+impl Default for InMemoryUserStore {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl InMemoryUserStore {
     pub fn new() -> Self {
         Self {
@@ -101,18 +107,26 @@ pub struct RefreshTokenStore {
 impl RefreshTokenStore {
     pub async fn issue(&self, user_id: &str) -> Result<String, AppError> {
         let token = random_token();
-        let mut conn = self.redis.get().await
+        let mut conn = self
+            .redis
+            .get()
+            .await
             .map_err(|e| AppError::Internal(format!("redis: {e}")))?;
         // Issue #251: never use the raw token as the Redis key. A
         // database dump leaks all active sessions; hash with SHA-256
         // and use the prefix `refresh:` + hash as the lookup key.
         let key = format!("refresh:{}", sha256_hex(&token));
-        let _: () = conn.set_ex(&key, user_id, 60 * 60 * 24 * 30).await
+        let _: () = conn
+            .set_ex(&key, user_id, 60 * 60 * 24 * 30)
+            .await
             .map_err(|e| AppError::Internal(format!("redis: {e}")))?;
         Ok(token)
     }
     pub async fn consume(&self, token: &str) -> Result<Option<String>, AppError> {
-        let mut conn = self.redis.get().await
+        let mut conn = self
+            .redis
+            .get()
+            .await
             .map_err(|e| AppError::Internal(format!("redis: {e}")))?;
         let key = format!("refresh:{}", sha256_hex(token));
         let user_id: Option<String> = redis::cmd("GETDEL")
@@ -132,8 +146,8 @@ pub(super) fn sha256_hex(s: &str) -> String {
 }
 
 pub(super) fn random_token() -> String {
-    use rand::RngCore;
     use base64::Engine;
+    use rand::RngCore;
     let mut buf = [0u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut buf);
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(buf)

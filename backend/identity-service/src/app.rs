@@ -68,10 +68,18 @@ pub fn router(pool: PgPool, internal_secret: &str) -> anyhow::Result<Router> {
         ));
 
     Ok(Router::new()
-        .route("/healthz", get(|| async { "ok" }))
+        .route("/healthz", get(healthz))
         .merge(internal)
         .layer(DefaultBodyLimit::max(8 * 1024))
         .with_state(state))
+}
+
+/// Readiness: the database must answer.
+async fn healthz(State(state): State<AppState>) -> (StatusCode, &'static str) {
+    match sqlx::query("SELECT 1").execute(&state.pool).await {
+        Ok(_) => (StatusCode::OK, "ok"),
+        Err(_) => (StatusCode::SERVICE_UNAVAILABLE, "postgres unavailable"),
+    }
 }
 
 async fn authorize(

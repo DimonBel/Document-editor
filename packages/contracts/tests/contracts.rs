@@ -3,10 +3,10 @@
 //! Run with: `cargo test -p ed-contracts`
 
 use chrono::Utc;
-use ed_contracts::{EventMessage, topics};
-use ed_contracts::events::room::RoomCreatedEvent;
 use ed_contracts::events::document::DocumentCreatedEvent;
 use ed_contracts::events::latex::LatexCompileSucceededEvent;
+use ed_contracts::events::room::RoomCreatedEvent;
+use ed_contracts::{topics, EventMessage};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -43,7 +43,8 @@ fn envelope_round_trip_preserves_all_fields() {
 
 #[test]
 fn envelope_uses_camel_case_in_json() {
-    let evt: EventMessage<serde_json::Value> = EventMessage::new("room.test", "room.test", json!({"x": 1}), "test");
+    let evt: EventMessage<serde_json::Value> =
+        EventMessage::new("room.test", "room.test", json!({"x": 1}), "test");
     let j = serde_json::to_string(&evt).unwrap();
     assert!(j.contains("\"occurredAt\""));
     assert!(j.contains("\"serviceName\""));
@@ -53,8 +54,8 @@ fn envelope_uses_camel_case_in_json() {
 
 #[test]
 fn envelope_with_correlation_keeps_caller_id() {
-    let evt: EventMessage<serde_json::Value> = EventMessage::new("t", "t", json!({}), "svc")
-        .with_correlation("my-trace-123");
+    let evt: EventMessage<serde_json::Value> =
+        EventMessage::new("t", "t", json!({}), "svc").with_correlation("my-trace-123");
     assert_eq!(evt.correlation_id, "my-trace-123");
 }
 
@@ -85,7 +86,10 @@ fn topic_constants_match_expected_strings() {
 
     assert_eq!(topics::document::CREATED, "document.created");
     assert_eq!(topics::document::UPDATED, "document.updated");
-    assert_eq!(topics::document::COMMIT_RECORDED, "document.commit_recorded");
+    assert_eq!(
+        topics::document::COMMIT_RECORDED,
+        "document.commit_recorded"
+    );
 
     assert_eq!(topics::latex::COMPILE_REQUESTED, "latex.compile_requested");
     assert_eq!(topics::latex::COMPILE_SUCCEEDED, "latex.compile_succeeded");
@@ -94,8 +98,14 @@ fn topic_constants_match_expected_strings() {
 
 #[test]
 fn topic_for_uses_lowercase_concatenation() {
-    assert_eq!(topics::Topics::for_ctx("Room", "User", "Created"), "room.user.created");
-    assert_eq!(topics::Topics::for_ctx("Doc", "Page", "Updated"), "doc.page.updated");
+    assert_eq!(
+        topics::Topics::for_ctx("Room", "User", "Created"),
+        "room.user.created"
+    );
+    assert_eq!(
+        topics::Topics::for_ctx("Doc", "Page", "Updated"),
+        "doc.page.updated"
+    );
 }
 
 #[test]
@@ -109,9 +119,13 @@ fn audit_recorded_uses_service_context() {
 fn room_created_event_carries_envelope_data() {
     let id = Uuid::new_v4();
     let evt: EventMessage<RoomCreatedEvent> = EventMessage::new(
-        topics::room::CREATED, topics::room::CREATED,
+        topics::room::CREATED,
+        topics::room::CREATED,
         RoomCreatedEvent {
-            room_id: id, name: "x".into(), created_by: id, occurred_at: Utc::now(),
+            room_id: id,
+            name: "x".into(),
+            created_by: id,
+            occurred_at: Utc::now(),
         },
         "room-service",
     );
@@ -124,9 +138,13 @@ fn room_created_event_carries_envelope_data() {
 fn document_event_round_trips() {
     let id = Uuid::new_v4();
     let evt: EventMessage<DocumentCreatedEvent> = EventMessage::new(
-        topics::document::CREATED, topics::document::CREATED,
+        topics::document::CREATED,
+        topics::document::CREATED,
         DocumentCreatedEvent {
-            document_id: id, title: "t".into(), created_by: id, occurred_at: Utc::now(),
+            document_id: id,
+            title: "t".into(),
+            created_by: id,
+            occurred_at: Utc::now(),
         },
         "doc-service",
     );
@@ -139,9 +157,11 @@ fn document_event_round_trips() {
 fn latex_event_carries_artefact_url() {
     let id = Uuid::new_v4();
     let evt: EventMessage<LatexCompileSucceededEvent> = EventMessage::new(
-        topics::latex::COMPILE_SUCCEEDED, topics::latex::COMPILE_SUCCEEDED,
+        topics::latex::COMPILE_SUCCEEDED,
+        topics::latex::COMPILE_SUCCEEDED,
         LatexCompileSucceededEvent {
-            request_id: id, document_id: None,
+            request_id: id,
+            document_id: None,
             pdf_artefact_url: "s3://ed/artefacts/abc.pdf".into(),
             compile_seconds: 1.234,
             source_hash: "abc123".into(),

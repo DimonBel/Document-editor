@@ -9,7 +9,11 @@
 //!   they emit a generic `Internal server error` and the detail is
 //!   added to the structured logs only.
 
-use axum::{http::StatusCode, response::{IntoResponse, Response}, Json};
+use axum::{
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    Json,
+};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tracing::error;
@@ -69,22 +73,27 @@ impl AppError {
         // has the expected owned type.
         let (title, kind_suffix, detail) = match self {
             AppError::NotFound { what } => ("Not found", Some("not-found"), Some(what.clone())),
-            AppError::BadRequest(d)    => ("Bad request", Some("bad-request"), Some(d.clone())),
-            AppError::Unauthorized(d)  => ("Unauthorized", Some("unauthorized"), Some(d.clone())),
-            AppError::Forbidden(d)     => ("Forbidden", Some("forbidden"), Some(d.clone())),
-            AppError::Validation(d)    => ("Validation failed", Some("validation"), Some(d.clone())),
-            AppError::Conflict(d)      => ("Conflict", Some("conflict"), Some(d.clone())),
-            AppError::RateLimited { .. } => ("Rate limit exceeded", Some("rate-limited"), Some("too many requests".into())),
+            AppError::BadRequest(d) => ("Bad request", Some("bad-request"), Some(d.clone())),
+            AppError::Unauthorized(d) => ("Unauthorized", Some("unauthorized"), Some(d.clone())),
+            AppError::Forbidden(d) => ("Forbidden", Some("forbidden"), Some(d.clone())),
+            AppError::Validation(d) => ("Validation failed", Some("validation"), Some(d.clone())),
+            AppError::Conflict(d) => ("Conflict", Some("conflict"), Some(d.clone())),
+            AppError::RateLimited { .. } => (
+                "Rate limit exceeded",
+                Some("rate-limited"),
+                Some("too many requests".into()),
+            ),
             // Public errors: detail is intentionally generic.
-            AppError::Upstream(_)  => ("Upstream unavailable", None, None),
-            AppError::Broker(_)    => ("Broker unavailable",  None, None),
-            AppError::Internal(_)  => ("Internal server error", None, None),
+            AppError::Upstream(_) => ("Upstream unavailable", None, None),
+            AppError::Broker(_) => ("Broker unavailable", None, None),
+            AppError::Internal(_) => ("Internal server error", None, None),
         };
         let s = self.status();
         let kind = kind_suffix
             .map(|k| format!("https://docs.ed/errors/{k}"))
             .unwrap_or_else(|| format!("about:blank#{}", s.as_u16()));
-        ProblemDetails { kind,
+        ProblemDetails {
+            kind,
             title: title.to_string(),
             status: s.as_u16(),
             detail,
@@ -107,7 +116,10 @@ impl IntoResponse for AppError {
     fn into_response(self) -> Response {
         // Log the full underlying error for ops; only the sanitised
         // detail (if any) ever reaches the client.
-        if matches!(self, AppError::Internal(_) | AppError::Upstream(_) | AppError::Broker(_)) {
+        if matches!(
+            self,
+            AppError::Internal(_) | AppError::Upstream(_) | AppError::Broker(_)
+        ) {
             error!(error = %self, "request failed");
         }
         let status = self.status();
@@ -115,7 +127,8 @@ impl IntoResponse for AppError {
         let mut resp = (status, Json(problem)).into_response();
         if let AppError::RateLimited { retry_after_secs } = &self {
             if let Ok(v) = retry_after_secs.to_string().parse() {
-                resp.headers_mut().insert(axum::http::header::RETRY_AFTER, v);
+                resp.headers_mut()
+                    .insert(axum::http::header::RETRY_AFTER, v);
             }
         }
         resp.headers_mut().insert(
@@ -127,19 +140,29 @@ impl IntoResponse for AppError {
 }
 
 impl From<lapin::Error> for AppError {
-    fn from(_e: lapin::Error) -> Self { AppError::Broker("broker connection failed".into()) }
+    fn from(_e: lapin::Error) -> Self {
+        AppError::Broker("broker connection failed".into())
+    }
 }
 impl From<reqwest::Error> for AppError {
-    fn from(_e: reqwest::Error) -> Self { AppError::Upstream("upstream connection failed".into()) }
+    fn from(_e: reqwest::Error) -> Self {
+        AppError::Upstream("upstream connection failed".into())
+    }
 }
 impl From<serde_json::Error> for AppError {
-    fn from(_e: serde_json::Error) -> Self { AppError::Internal("json".into()) }
+    fn from(_e: serde_json::Error) -> Self {
+        AppError::Internal("json".into())
+    }
 }
 impl From<redis::RedisError> for AppError {
-    fn from(_e: redis::RedisError) -> Self { AppError::Internal("redis".into()) }
+    fn from(_e: redis::RedisError) -> Self {
+        AppError::Internal("redis".into())
+    }
 }
 impl From<deadpool_redis::PoolError> for AppError {
-    fn from(_e: deadpool_redis::PoolError) -> Self { AppError::Internal("redis pool".into()) }
+    fn from(_e: deadpool_redis::PoolError) -> Self {
+        AppError::Internal("redis pool".into())
+    }
 }
 
 pub type AppResult<T> = std::result::Result<T, AppError>;

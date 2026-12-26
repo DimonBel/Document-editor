@@ -13,7 +13,7 @@ use ed_contracts::{
 };
 use ed_domain::{Document, DocumentId};
 use ed_errors::AppError;
-use ed_persistence_postgres::{make_outbox, OutboxStore};
+use ed_persistence_postgres::make_outbox;
 use serde::{Deserialize, Serialize};
 use sqlx::Row;
 use uuid::Uuid;
@@ -65,8 +65,12 @@ pub async fn list_documents(
     let cursor = q.cursor.as_deref().and_then(|s| {
         let parts: Vec<&str> = s.splitn(2, ':').collect();
         if parts.len() == 2 {
-            chrono::DateTime::parse_from_rfc3339(parts[0]).ok().map(|t| (t.with_timezone(&chrono::Utc), parts[1].to_string()))
-        } else { None }
+            chrono::DateTime::parse_from_rfc3339(parts[0])
+                .ok()
+                .map(|t| (t.with_timezone(&chrono::Utc), parts[1].to_string()))
+        } else {
+            None
+        }
     });
     let rows = if let Some((ts, id)) = cursor {
         sqlx::query(
@@ -89,9 +93,15 @@ pub async fn list_documents(
         .iter()
         .map(|r| -> Result<DocumentOut, AppError> {
             Ok(DocumentOut {
-                id: r.try_get("id").map_err(|e| AppError::Internal(format!("pg row: {e}")))?,
-                title: r.try_get("title").map_err(|e| AppError::Internal(format!("pg row: {e}")))?,
-                content_ref: r.try_get("content_ref!").or_else(|_| r.try_get("content_ref"))
+                id: r
+                    .try_get("id")
+                    .map_err(|e| AppError::Internal(format!("pg row: {e}")))?,
+                title: r
+                    .try_get("title")
+                    .map_err(|e| AppError::Internal(format!("pg row: {e}")))?,
+                content_ref: r
+                    .try_get("content_ref!")
+                    .or_else(|_| r.try_get("content_ref"))
                     .map_err(|e| AppError::Internal(format!("pg row: {e}")))?,
                 version: 0,
             })
@@ -102,7 +112,14 @@ pub async fn list_documents(
         let id: Uuid = r.try_get("id").unwrap_or_else(|_| Uuid::nil());
         format!("{}:{}", ts.to_rfc3339(), id)
     });
-    let out = ListDocumentsOut { items, next_cursor: if next_cursor.is_some() && rows.len() as i64 == limit { next_cursor } else { None } };
+    let out = ListDocumentsOut {
+        items,
+        next_cursor: if next_cursor.is_some() && rows.len() as i64 == limit {
+            next_cursor
+        } else {
+            None
+        },
+    };
     let _ = state.cache.set_ex(&cache_key, &out, 15).await;
     Ok(Json(out))
 }
@@ -145,9 +162,15 @@ pub async fn create_document(
         },
         "doc-service",
     );
-    let _ = state.outbox.append(&make_outbox::<DocumentCreatedEvent>(
-        topics::document::CREATED, "Document", &id.to_string(), &evt,
-    )).await;
+    let _ = state
+        .outbox
+        .append(&make_outbox::<DocumentCreatedEvent>(
+            topics::document::CREATED,
+            "Document",
+            &id.to_string(),
+            &evt,
+        ))
+        .await;
 
     let _ = state.cache.delete("docs:list").await;
     Ok((
@@ -174,9 +197,15 @@ pub async fn get_document(
     .map_err(|e| AppError::Internal(format!("pg: {e}")))?
     .ok_or(AppError::NotFound)?;
     Ok(Json(DocumentOut {
-        id: row.try_get("id").map_err(|e| AppError::Internal(format!("pg row: {e}")))?,
-        title: row.try_get("title").map_err(|e| AppError::Internal(format!("pg row: {e}")))?,
-        content_ref: row.try_get("content_ref!").or_else(|_| row.try_get("content_ref"))
+        id: row
+            .try_get("id")
+            .map_err(|e| AppError::Internal(format!("pg row: {e}")))?,
+        title: row
+            .try_get("title")
+            .map_err(|e| AppError::Internal(format!("pg row: {e}")))?,
+        content_ref: row
+            .try_get("content_ref!")
+            .or_else(|_| row.try_get("content_ref"))
             .map_err(|e| AppError::Internal(format!("pg row: {e}")))?,
         version: 0,
     }))
@@ -209,9 +238,15 @@ pub async fn delete_document(
         },
         "doc-service",
     );
-    let _ = state.outbox.append(&make_outbox::<DocumentDeletedEvent>(
-        topics::document::DELETED, "Document", &id.to_string(), &evt,
-    )).await;
+    let _ = state
+        .outbox
+        .append(&make_outbox::<DocumentDeletedEvent>(
+            topics::document::DELETED,
+            "Document",
+            &id.to_string(),
+            &evt,
+        ))
+        .await;
 
     let _ = state.cache.delete("docs:list").await;
     Ok(StatusCode::NO_CONTENT)
@@ -224,7 +259,9 @@ pub async fn update_document(
 ) -> Result<Json<DocumentOut>, AppError> {
     // Issue #222: reject empty PATCH-like updates with 400.
     if body.title.is_none() && body.content_ref.is_none() {
-        return Err(AppError::Validation("at least one of `title` or `content_ref` is required".into()));
+        return Err(AppError::Validation(
+            "at least one of `title` or `content_ref` is required".into(),
+        ));
     }
     let did = DocumentId::from(id);
 
@@ -246,10 +283,16 @@ pub async fn update_document(
     .map_err(|e| AppError::Internal(format!("pg: {e}")))?
     .ok_or(AppError::NotFound)?;
 
-    let new_title: String = row.try_get("title").map_err(|e| AppError::Internal(format!("pg row: {e}")))?;
-    let new_ref: String = row.try_get("content_ref!").or_else(|_| row.try_get("content_ref"))
+    let new_title: String = row
+        .try_get("title")
         .map_err(|e| AppError::Internal(format!("pg row: {e}")))?;
-    let new_version: i64 = row.try_get("version_seq").map_err(|e| AppError::Internal(format!("pg row: {e}")))?;
+    let new_ref: String = row
+        .try_get("content_ref!")
+        .or_else(|_| row.try_get("content_ref"))
+        .map_err(|e| AppError::Internal(format!("pg row: {e}")))?;
+    let new_version: i64 = row
+        .try_get("version_seq")
+        .map_err(|e| AppError::Internal(format!("pg row: {e}")))?;
 
     let evt = EventMessage::new(
         topics::document::UPDATED,
@@ -261,9 +304,15 @@ pub async fn update_document(
         },
         "doc-service",
     );
-    let _ = state.outbox.append(&make_outbox::<DocumentUpdatedEvent>(
-        topics::document::UPDATED, "Document", &did.to_string(), &evt,
-    )).await;
+    let _ = state
+        .outbox
+        .append(&make_outbox::<DocumentUpdatedEvent>(
+            topics::document::UPDATED,
+            "Document",
+            &did.to_string(),
+            &evt,
+        ))
+        .await;
     let _ = state.cache.delete("docs:list").await;
 
     Ok(Json(DocumentOut {

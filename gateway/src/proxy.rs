@@ -59,14 +59,15 @@ pub async fn proxy(
             what: "service path is missing".to_string(),
         })?;
 
-    let upstream = state
-        .upstream(&svc)
-        .ok_or_else(|| AppError::NotFound { what: format!("unknown service '{svc}'") })?;
+    let upstream = state.upstream(&svc).ok_or_else(|| AppError::NotFound {
+        what: format!("unknown service '{svc}'"),
+    })?;
 
     let url = format!("{}/{}", upstream.base_url.trim_end_matches('/'), path);
 
     // Read body (cap at 16 MiB)
-    let body_bytes: Bytes = to_bytes(body, MAX_BODY).await
+    let body_bytes: Bytes = to_bytes(body, MAX_BODY)
+        .await
         .map_err(|e| AppError::BadRequest(format!("body read: {e}")))?;
 
     // Filter incoming headers. Issue #210: strip client-supplied
@@ -76,10 +77,20 @@ pub async fn proxy(
     let mut header_count = 0;
     for (k, v) in headers.iter() {
         let name = k.as_str().to_lowercase();
-        if matches!(name.as_str(),
-            "host" | "content-length" | "connection" | "transfer-encoding"
-            | "keep-alive" | "upgrade" | "authorization" | "cookie" | "x-gateway"
-        ) { continue; }
+        if matches!(
+            name.as_str(),
+            "host"
+                | "content-length"
+                | "connection"
+                | "transfer-encoding"
+                | "keep-alive"
+                | "upgrade"
+                | "authorization"
+                | "cookie"
+                | "x-gateway"
+        ) {
+            continue;
+        }
         req = req.header(k.as_str(), v.as_bytes());
         header_count += 1;
     }
@@ -117,31 +128,46 @@ pub async fn proxy(
     }
 
     // Send
-    let upstream_resp = req.send().await
+    let upstream_resp = req
+        .send()
+        .await
         .map_err(|e| AppError::Upstream(format!("send: {e}")))?;
 
     // Build response
-    let status = StatusCode::from_u16(upstream_resp.status().as_u16())
-        .unwrap_or(StatusCode::BAD_GATEWAY);
+    let status =
+        StatusCode::from_u16(upstream_resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
     let mut response_headers = HeaderMap::new();
     for (k, v) in upstream_resp.headers().iter() {
         let name = k.as_str().to_lowercase();
-        if matches!(name.as_str(),
-            "content-encoding" | "transfer-encoding" | "content-length" | "connection" | "keep-alive"
-        ) { continue; }
-        if let (Ok(hname), Ok(hval)) = (HeaderName::from_str(k.as_str()), HeaderValue::from_bytes(v.as_bytes())) {
+        if matches!(
+            name.as_str(),
+            "content-encoding"
+                | "transfer-encoding"
+                | "content-length"
+                | "connection"
+                | "keep-alive"
+        ) {
+            continue;
+        }
+        if let (Ok(hname), Ok(hval)) = (
+            HeaderName::from_str(k.as_str()),
+            HeaderValue::from_bytes(v.as_bytes()),
+        ) {
             response_headers.insert(hname, hval);
         }
     }
     response_headers.insert("X-Correlation-Id", HeaderValue::from_str(&cid).unwrap());
     // Issue #209: cap the upstream body read at MAX_BODY (16 MiB) to
     // avoid OOM on runaway upstream responses.
-    let body = upstream_resp.bytes().await
+    let body = upstream_resp
+        .bytes()
+        .await
         .map_err(|e| AppError::Upstream(format!("body read: {e}")))?;
     if body.len() > MAX_BODY {
         return Err(AppError::Upstream(format!(
             "upstream response too large: {} bytes (cap {})",
-            body.len(), MAX_BODY
+            body.len(),
+            MAX_BODY
         )));
     }
 

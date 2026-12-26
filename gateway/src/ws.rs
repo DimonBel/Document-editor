@@ -14,7 +14,9 @@ use axum::{
 };
 use futures::{SinkExt, StreamExt};
 use std::time::Duration;
-use tokio_tungstenite::tungstenite::{client::IntoClientRequest, http::HeaderValue, Message as TMessage};
+use tokio_tungstenite::tungstenite::{
+    client::IntoClientRequest, http::HeaderValue, Message as TMessage,
+};
 
 use crate::error::{AppError, AppResult};
 use crate::security::jwt::issue_internal_token;
@@ -32,9 +34,9 @@ pub async fn ws_handler(
             what: "service path is missing".to_string(),
         })?;
 
-    let upstream = state
-        .upstream(&svc)
-        .ok_or_else(|| AppError::NotFound { what: format!("unknown service '{svc}'") })?;
+    let upstream = state.upstream(&svc).ok_or_else(|| AppError::NotFound {
+        what: format!("unknown service '{svc}'"),
+    })?;
 
     // Convert http:// -> ws://. Note: when the gateway terminates a
     // public wss:// connection from the SPA, it forwards upstream over
@@ -64,17 +66,25 @@ pub async fn ws_handler(
     }))
 }
 
-async fn run_proxy(client: WebSocket, upstream_url: String, internal_token: String) -> AppResult<()> {
+async fn run_proxy(
+    client: WebSocket,
+    upstream_url: String,
+    internal_token: String,
+) -> AppResult<()> {
     // Build the upstream request with the internal Authorization header
-    let mut upstream_req = upstream_url.into_client_request()
+    let mut upstream_req = upstream_url
+        .into_client_request()
         .map_err(|e| AppError::Internal(format!("ws request: {e}")))?;
     upstream_req.headers_mut().insert(
         "Authorization",
         HeaderValue::from_str(&format!("Bearer {internal_token}")).unwrap(),
     );
-    upstream_req.headers_mut().insert("X-Gateway", HeaderValue::from_static("ed-gateway"));
+    upstream_req
+        .headers_mut()
+        .insert("X-Gateway", HeaderValue::from_static("ed-gateway"));
 
-    let (upstream, _resp) = tokio_tungstenite::connect_async(upstream_req).await
+    let (upstream, _resp) = tokio_tungstenite::connect_async(upstream_req)
+        .await
         .map_err(|e| AppError::Upstream(format!("ws connect: {e}")))?;
 
     let (mut upstream_tx, mut upstream_rx) = upstream.split();
@@ -100,18 +110,23 @@ async fn run_proxy(client: WebSocket, upstream_url: String, internal_token: Stri
                     // `Bad(u16)`. We round-trip through `u16` so the
                     // exact code is preserved regardless of which
                     // named bucket it falls into.
-                    let raw: u16 = u16::from(cf.code);
+                    let raw: u16 = cf.code;
                     tokio_tungstenite::tungstenite::protocol::CloseFrame {
-                        code: tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode::Bad(raw),
+                        code:
+                            tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode::Bad(
+                                raw,
+                            ),
                         reason: std::borrow::Cow::Owned(
-                            String::from_utf8_lossy(cf.reason.as_bytes()).into_owned()
+                            String::from_utf8_lossy(cf.reason.as_bytes()).into_owned(),
                         ),
                     }
                 })),
                 Message::Ping(p) => TMessage::Ping(p),
                 Message::Pong(p) => TMessage::Pong(p),
             };
-            if upstream_tx.send(translated).await.is_err() { break; }
+            if upstream_tx.send(translated).await.is_err() {
+                break;
+            }
         }
     });
 
@@ -123,17 +138,17 @@ async fn run_proxy(client: WebSocket, upstream_url: String, internal_token: Stri
                 // Convert tungstenite's `CloseFrame` to axum's. The
                 // `CloseCode` enum carries an `into()` for u16; the
                 // reason is `Cow<'static, [u8]>` in both crates.
-                TMessage::Close(c) => Message::Close(c.map(|cf| {
-                    axum::extract::ws::CloseFrame {
-                        code: axum::extract::ws::CloseCode::from(u16::from(cf.code)),
-                        reason: cf.reason,
-                    }
+                TMessage::Close(c) => Message::Close(c.map(|cf| axum::extract::ws::CloseFrame {
+                    code: axum::extract::ws::CloseCode::from(u16::from(cf.code)),
+                    reason: cf.reason,
                 })),
                 TMessage::Ping(p) => Message::Ping(p),
                 TMessage::Pong(p) => Message::Pong(p),
                 _ => continue,
             };
-            if client_tx.send(translated).await.is_err() { break; }
+            if client_tx.send(translated).await.is_err() {
+                break;
+            }
         }
     });
 

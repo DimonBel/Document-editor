@@ -70,13 +70,17 @@ impl RoomHub {
         let mut g = self.inner.lock();
         if let Some(subs) = g.get_mut(room) {
             subs.retain(|s| !s.same_channel(tx));
-            if subs.is_empty() { g.remove(room); }
+            if subs.is_empty() {
+                g.remove(room);
+            }
         }
     }
     pub fn broadcast(&self, room: &str, msg: WsFrame) {
         if let Some(subs) = self.inner.lock().get(room) {
             self.last_seen.lock().insert(room.to_string(), Utc::now());
-            for s in subs { let _ = s.send(msg.clone()); }
+            for s in subs {
+                let _ = s.send(msg.clone());
+            }
         }
     }
     /// Evict idle rooms (issue #249). Called from a janitor task.
@@ -112,14 +116,13 @@ pub async fn ws_handler(
 }
 
 /// Reject WS upgrades whose room id is not a UUID (issue #241).
-pub async fn ws_handler_validate(
-    Path(room_id): Path<String>,
-) -> Response {
+pub async fn ws_handler_validate(Path(room_id): Path<String>) -> Response {
     if uuid::Uuid::parse_str(&room_id).is_err() {
         return (
             StatusCode::BAD_REQUEST,
             format!("invalid room id (expected UUID): {room_id}"),
-        ).into_response();
+        )
+            .into_response();
     }
     (StatusCode::OK, "ok").into_response()
 }
@@ -131,7 +134,8 @@ async fn run(
     room_id: String,
 ) {
     let (out_tx, mut out_rx) = unbounded_channel::<WsFrame>();
-    hub.inner.lock()
+    hub.inner
+        .lock()
         .entry(room_id.clone())
         .or_default()
         .push(out_tx.clone());
@@ -150,27 +154,36 @@ async fn run(
             }
             message = ws_rx.next() => message,
         };
-        let Some(Ok(msg)) = msg else { break; };
+        let Some(Ok(msg)) = msg else {
+            break;
+        };
         match msg {
             Message::Text(s) => {
-                let Ok(frame) = serde_json::from_str::<WsFrame>(&s) else { continue };
-                match frame {
-                    WsFrame::Op { .. } => {
-                        use ed_contracts::{topics::room as RT, EventMessage};
-                        let envelope = EventMessage::new(
-                            RT::UPDATED, "room.op",
-                            serde_json::json!({ "room_id": room_id, "frame": frame.clone() }),
-                            "room-service",
-                        );
-                        let _ = outbox.append(&ed_persistence_postgres::make_outbox(
-                            RT::UPDATED, "Room", &room_id, &envelope,
-                        )).await;
-                    }
-                    _ => {}
+                let Ok(frame) = serde_json::from_str::<WsFrame>(&s) else {
+                    continue;
+                };
+                if let WsFrame::Op { .. } = frame {
+                    use ed_contracts::{topics::room as RT, EventMessage};
+                    let envelope = EventMessage::new(
+                        RT::UPDATED,
+                        "room.op",
+                        serde_json::json!({ "room_id": room_id, "frame": frame.clone() }),
+                        "room-service",
+                    );
+                    let _ = outbox
+                        .append(&ed_persistence_postgres::make_outbox(
+                            RT::UPDATED,
+                            "Room",
+                            &room_id,
+                            &envelope,
+                        ))
+                        .await;
                 }
                 hub.broadcast(&room_id, frame);
             }
-            Message::Ping(p) => { let _ = ws_tx.send(Message::Pong(p)).await; }
+            Message::Ping(p) => {
+                let _ = ws_tx.send(Message::Pong(p)).await;
+            }
             Message::Close(_) => break,
             _ => {}
         }

@@ -12,8 +12,8 @@ use axum::{
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
-use crate::security::session::{self, IdentityUser};
 use crate::security::jwt::{issue_internal_token, issue_user_token};
+use crate::security::session::{self, IdentityUser};
 use crate::security::users::{ct_eq, hash_password, verify_password, RefreshTokenStore, User};
 use crate::state::AppState;
 
@@ -79,7 +79,8 @@ async fn browser_login(
 ) -> AppResult<Response> {
     session::check_origin(state, headers)?;
     let origin = state.config.identity_url.trim_end_matches('/');
-    let identity = state.identity_http
+    let identity = state
+        .identity_http
         .post(format!("{origin}/internal/users/{operation}"))
         .bearer_auth(&state.config.internal_service_token_secret)
         .json(body)
@@ -117,10 +118,7 @@ pub async fn browser_session(
     Ok(response)
 }
 
-pub async fn logout(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-) -> AppResult<Response> {
+pub async fn logout(State(state): State<AppState>, headers: HeaderMap) -> AppResult<Response> {
     session::check_origin(&state, &headers)?;
     session::revoke(&state, &headers).await?;
     let mut response = StatusCode::NO_CONTENT.into_response();
@@ -131,7 +129,9 @@ pub async fn logout(
 async fn seed_login(state: &AppState, body: LoginIn) -> AppResult<Json<TokenOut>> {
     // Issue #253 (validation): enforce sane bounds.
     if body.username.is_empty() || body.password.is_empty() {
-        return Err(AppError::Validation("username and password are required".into()));
+        return Err(AppError::Validation(
+            "username and password are required".into(),
+        ));
     }
     if body.username.len() > 256 || body.password.len() > 1024 {
         return Err(AppError::Validation("credentials too long".into()));
@@ -146,7 +146,7 @@ async fn seed_login(state: &AppState, body: LoginIn) -> AppResult<Json<TokenOut>
     // it on a blocking task so the Tokio worker stays free.
     let hash = user.password_hash.clone();
     let password = body.password.clone();
-    let _verified = tokio::task::spawn_blocking(move || verify_password(&password, &hash))
+    tokio::task::spawn_blocking(move || verify_password(&password, &hash))
         .await
         .map_err(|e| AppError::Internal(format!("verify join: {e}")))??;
     issue_token_pair(state, user).await
@@ -161,7 +161,9 @@ pub async fn refresh(
     State(state): State<AppState>,
     Json(body): Json<RefreshIn>,
 ) -> AppResult<Json<TokenOut>> {
-    let store = RefreshTokenStore { redis: state.redis.clone() };
+    let store = RefreshTokenStore {
+        redis: state.redis.clone(),
+    };
     let user_id = store
         .consume(&body.refresh_token)
         .await?
@@ -185,7 +187,9 @@ pub async fn internal_token(
     Json(body): Json<InternalIn>,
 ) -> AppResult<Json<TokenOut>> {
     if body.service.is_empty() || body.secret.is_empty() {
-        return Err(AppError::Validation("service and secret are required".into()));
+        return Err(AppError::Validation(
+            "service and secret are required".into(),
+        ));
     }
     if !ct_eq(&body.secret, &state.config.internal_service_token_secret) {
         // spend time equal to the secret length to avoid leaking which path we took
@@ -197,7 +201,10 @@ pub async fn internal_token(
     // token claiming to be any service (`room-service`, `admin-service`,
     // `ed-platform-superuser`, etc.).
     let allowed = state.config.services.keys();
-    if !allowed.into_iter().any(|s| s.as_str() == body.service.as_str()) {
+    if !allowed
+        .into_iter()
+        .any(|s| s.as_str() == body.service.as_str())
+    {
         return Err(AppError::Validation(format!(
             "unknown service: '{}' (allowed: {:?})",
             body.service,
@@ -212,7 +219,7 @@ pub async fn internal_token(
     )?;
     Ok(Json(TokenOut {
         access_token: token,
-        refresh_token: String::new(),  // internal tokens are not refreshable
+        refresh_token: String::new(), // internal tokens are not refreshable
         token_type: "Bearer",
         expires_in: 60,
     }))
@@ -228,9 +235,11 @@ async fn issue_token_pair(state: &AppState, user: User) -> AppResult<Json<TokenO
         user.scopes.clone(),
         900,
     )?;
-    let refresh = RefreshTokenStore { redis: state.redis.clone() }
-        .issue(&user.id)
-        .await?;
+    let refresh = RefreshTokenStore {
+        redis: state.redis.clone(),
+    }
+    .issue(&user.id)
+    .await?;
     Ok(Json(TokenOut {
         access_token: access,
         refresh_token: refresh,

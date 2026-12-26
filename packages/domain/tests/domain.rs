@@ -2,7 +2,7 @@
 //!
 //! Run with: `cargo test -p ed-domain`
 
-use ed_domain::{Document, DomainError, DocumentId, Room, RoomId, UserId};
+use ed_domain::{Document, DocumentId, DomainError, Room, RoomId, UserId};
 
 // ─── Room ──────────────────────────────────────────────────────────────────
 #[test]
@@ -24,7 +24,7 @@ fn room_accepts_valid_name() {
     assert_eq!(r.name, "Standup");
     assert_eq!(r.audit.entity.version, 0);
     assert!(!r.audit.is_deleted);
-    assert!(r.audit.created_at.is_none());  // populated by interceptor
+    assert!(r.audit.created_at.is_none()); // populated by interceptor
 }
 
 #[test]
@@ -47,8 +47,20 @@ fn room_set_latex_source_bumps_version() {
 #[test]
 fn rooms_with_same_id_are_equal() {
     let id = RoomId::new();
-    let a = Room { audit: ed_domain::entity::AuditableEntity::new(id), name: "A".into(), created_by: UserId::new(), latex_source: None, snapshot_seq: 0 };
-    let b = Room { audit: ed_domain::entity::AuditableEntity::new(id), name: "B".into(), created_by: UserId::new(), latex_source: None, snapshot_seq: 0 };
+    let a = Room {
+        audit: ed_domain::entity::AuditableEntity::new(id),
+        name: "A".into(),
+        created_by: UserId::new(),
+        latex_source: None,
+        snapshot_seq: 0,
+    };
+    let b = Room {
+        audit: ed_domain::entity::AuditableEntity::new(id),
+        name: "B".into(),
+        created_by: UserId::new(),
+        latex_source: None,
+        snapshot_seq: 0,
+    };
     assert_eq!(a, b);
 }
 
@@ -126,7 +138,10 @@ fn id_display_matches_uuid_display() {
 // ─── DomainError serialisation ────────────────────────────────────────────
 #[test]
 fn domain_error_serialises_with_tag() {
-    let e = DomainError::NotFound { entity: "Room".into(), id: "abc".into() };
+    let e = DomainError::NotFound {
+        entity: "Room".into(),
+        id: "abc".into(),
+    };
     let j = serde_json::to_string(&e).unwrap();
     assert!(j.contains("\"type\":\"NotFound\""));
     let back: DomainError = serde_json::from_str(&j).unwrap();

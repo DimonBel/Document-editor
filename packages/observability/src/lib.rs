@@ -10,7 +10,7 @@ pub fn init_tracing(service_name: &str, json: bool) {
     INIT.call_once(|| {
         let svc = service_name.replace('-', "_");
         let base = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-        let with_svc = base.add_directive(format!("{}=debug", svc).parse().unwrap());
+        let with_svc = base.add_directive(format!("{svc}=debug").parse().unwrap());
 
         let fmt_layer = if json {
             tracing_subscriber::fmt::layer().json().boxed()
@@ -30,8 +30,16 @@ pub mod correlation {
     use uuid::Uuid;
     pub const CORRELATION_HEADER: HeaderName = HeaderName::from_static("x-correlation-id");
     pub type CorrelationId = String;
-    pub fn new() -> CorrelationId { Uuid::new_v4().to_string() }
-    pub fn from_headers<'a>(headers: impl IntoIterator<Item = &'a http::HeaderValue>) -> Option<CorrelationId> {
-        headers.into_iter().filter_map(|v| v.to_str().ok()).find(|s| !s.is_empty()).map(|s| s.to_string())
+    pub fn new() -> CorrelationId {
+        Uuid::new_v4().to_string()
+    }
+    pub fn from_headers<'a>(
+        headers: impl IntoIterator<Item = &'a http::HeaderValue>,
+    ) -> Option<CorrelationId> {
+        headers
+            .into_iter()
+            .filter_map(|v| v.to_str().ok())
+            .find(|s| !s.is_empty())
+            .map(|s| s.to_string())
     }
 }

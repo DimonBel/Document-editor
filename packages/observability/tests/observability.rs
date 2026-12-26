@@ -20,8 +20,14 @@ fn correlation_ids_are_unique() {
 #[test]
 fn correlation_from_headers_picks_first_nonempty() {
     use http::HeaderValue;
-    let headers = vec![HeaderValue::from_static(""), HeaderValue::from_static("trace-1")];
-    assert_eq!(correlation::from_headers(headers.iter()), Some("trace-1".to_string()));
+    let headers = [
+        HeaderValue::from_static(""),
+        HeaderValue::from_static("trace-1"),
+    ];
+    assert_eq!(
+        correlation::from_headers(headers.iter()),
+        Some("trace-1".to_string())
+    );
 }
 
 #[test]
@@ -40,5 +46,5 @@ fn correlation_header_name_is_correct() {
 #[test]
 fn init_tracing_is_idempotent() {
     ed_observability::init_tracing("test-svc", true);
-    ed_observability::init_tracing("test-svc", true);  // no panic
+    ed_observability::init_tracing("test-svc", true); // no panic
 }

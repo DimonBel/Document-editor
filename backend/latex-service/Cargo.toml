@@ -28,7 +28,6 @@ uuid = { workspace = true }
 chrono = { workspace = true }
 tracing = { workspace = true }
 anyhow = { workspace = true }
-zip = { workspace = true }
 deadpool-redis = { workspace = true }
 sqlx = { workspace = true }
 tempfile = "3"

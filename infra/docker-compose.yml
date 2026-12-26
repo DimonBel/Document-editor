@@ -84,6 +84,7 @@ services:
       - "redis-server"
       - "--requirepass"
       - "${REDIS_PASSWORD:-ed}"
+    volumes: ["redis:/data"]
     tmpfs:
       - /tmp
     healthcheck:
@@ -240,6 +241,7 @@ services:
       dockerfile: infra/docker/Dockerfile.rust-service
       args: { SERVICE: identity-service }
     image: ed/identity-service:latest
+    command: ["/bin/sh", "-c", "exec /app/identity-service"]
     container_name: ed-identity-service
     restart: unless-stopped
     environment:

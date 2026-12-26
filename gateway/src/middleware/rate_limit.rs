@@ -6,7 +6,7 @@
 //! `X-Forwarded-For` when the request is unauthenticated, hashing the
 //! IP so we never store raw client IPs at rest. Login + refresh + WS
 //! + SSE all get their own buckets. Redis failures log + fail closed
-//! (refuse) rather than fail open.
+//!   (refuse) rather than fail open.
 
 use axum::{
     extract::{Request, State},
@@ -25,14 +25,17 @@ const HEADER_RESET: &str = "x-ratelimit-reset";
 
 /// Buckets: per-prefix `(capacity, refill_per_sec, kind)` where `kind`
 /// selects which `RATE_PREFIX` to apply.
-const RATE_AUTH:    &str = "auth";      // 10 req / 60 sec
-const RATE_WRITE:   &str = "write";     // 60 req / 60 sec
-const RATE_READ:    &str = "read";      // 200 req / 60 sec
-const RATE_REALTIME:&str = "realtime";  // 30 req / 60 sec
-const RATE_WS:      &str = "ws";        // 60 req / 60 sec
+const RATE_AUTH: &str = "auth"; // 10 req / 60 sec
+const RATE_WRITE: &str = "write"; // 60 req / 60 sec
+const RATE_READ: &str = "read"; // 200 req / 60 sec
+const RATE_REALTIME: &str = "realtime"; // 30 req / 60 sec
+const RATE_WS: &str = "ws"; // 60 req / 60 sec
 
 fn rate_for_path(path: &str, method: &axum::http::Method) -> Option<(u32, u32, &'static str)> {
-    if matches!(path, "/auth/login" | "/auth/register" | "/auth/refresh" | "/auth/internal") {
+    if matches!(
+        path,
+        "/auth/login" | "/auth/register" | "/auth/refresh" | "/auth/internal"
+    ) {
         return Some((10, 60, RATE_AUTH));
     }
     if path.starts_with("/api/realtime/") {
@@ -42,8 +45,18 @@ fn rate_for_path(path: &str, method: &axum::http::Method) -> Option<(u32, u32, &
         return Some((60, 60, RATE_WS));
     }
     if path.starts_with("/api/v1/") {
-        let is_write = matches!(*method, axum::http::Method::POST | axum::http::Method::PUT | axum::http::Method::PATCH | axum::http::Method::DELETE);
-        return Some(if is_write { (60, 60, RATE_WRITE) } else { (200, 60, RATE_READ) });
+        let is_write = matches!(
+            *method,
+            axum::http::Method::POST
+                | axum::http::Method::PUT
+                | axum::http::Method::PATCH
+                | axum::http::Method::DELETE
+        );
+        return Some(if is_write {
+            (60, 60, RATE_WRITE)
+        } else {
+            (200, 60, RATE_READ)
+        });
     }
     None
 }
@@ -77,7 +90,12 @@ pub async fn rate_limit_middleware(
                 .unwrap_or_else(|| "anon".into());
             let mut h = Sha256::new();
             h.update(ip.as_bytes());
-            format!("ip:{:x}", h.finalize()[..8].iter().fold(0u64, |acc, b| (acc << 8) | *b as u64))
+            format!(
+                "ip:{:x}",
+                h.finalize()[..8]
+                    .iter()
+                    .fold(0u64, |acc, b| (acc << 8) | *b as u64)
+            )
         }
     };
 
@@ -85,7 +103,7 @@ pub async fn rate_limit_middleware(
     // decrement are atomic on the server. The previous fixed-window
     // counter permitted a burst at the window boundary.
     let bucket_key = format!("rl:{kind}:{key}");
-    let now_ms = chrono::Utc::now().timestamp_millis() as i64;
+    let now_ms = chrono::Utc::now().timestamp_millis();
     let capacity_i = capacity as i64;
     let refill_per_second = if kind == RATE_AUTH {
         capacity as f64 / refill_per_sec as f64
@@ -138,8 +156,10 @@ pub async fn rate_limit_middleware(
         HeaderValue::from_str(remaining.to_string().as_str()),
         HeaderValue::from_str(refill_per_sec.to_string().as_str()),
     ) {
-        resp.headers_mut().insert(HeaderName::from_static(HEADER_LIMIT), n);
-        resp.headers_mut().insert(HeaderName::from_static(HEADER_RESET), r);
+        resp.headers_mut()
+            .insert(HeaderName::from_static(HEADER_LIMIT), n);
+        resp.headers_mut()
+            .insert(HeaderName::from_static(HEADER_RESET), r);
     }
     resp
 }
@@ -149,14 +169,17 @@ fn rate_limit_response(path: &str, refill_per_sec: u32) -> Response {
         kind: "https://docs.ed/errors/rate-limited".into(),
         title: "Rate limit exceeded".into(),
         status: 429,
-        detail: None,  // generic; never leak the bucket identity
+        detail: None, // generic; never leak the bucket identity
         instance: Some(path.to_string()),
     };
     let mut resp = (StatusCode::TOO_MANY_REQUESTS, axum::Json(problem)).into_response();
     if let Ok(v) = HeaderValue::from_str(refill_per_sec.to_string().as_str()) {
         resp.headers_mut().insert(header::RETRY_AFTER, v);
     }
-    resp.headers_mut().insert(HeaderName::from_static(HEADER_LIMIT), HeaderValue::from_static("0"));
+    resp.headers_mut().insert(
+        HeaderName::from_static(HEADER_LIMIT),
+        HeaderValue::from_static("0"),
+    );
     resp
 }
 

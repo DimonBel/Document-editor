@@ -1,12 +1,7 @@
 //! Correlation-id middleware: read or generate `X-Correlation-Id`, attach to
 //! request extensions, and echo it back in the response.
 
-use axum::{
-    extract::Request,
-    http::HeaderValue,
-    middleware::Next,
-    response::Response,
-};
+use axum::{extract::Request, http::HeaderValue, middleware::Next, response::Response};
 
 pub const HEADER: &str = "x-correlation-id";
 

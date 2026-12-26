@@ -36,19 +36,27 @@ pub struct DocHub {
 impl DocHub {
     pub fn subscribe(&self, doc: &str) -> UnboundedSender<WsFrame> {
         let (tx, _rx) = unbounded_channel();
-        self.inner.lock().entry(doc.to_string()).or_default().push(tx.clone());
+        self.inner
+            .lock()
+            .entry(doc.to_string())
+            .or_default()
+            .push(tx.clone());
         tx
     }
     pub fn unsubscribe(&self, doc: &str, tx: &UnboundedSender<WsFrame>) {
         let mut g = self.inner.lock();
         if let Some(subs) = g.get_mut(doc) {
             subs.retain(|s| !s.same_channel(tx));
-            if subs.is_empty() { g.remove(doc); }
+            if subs.is_empty() {
+                g.remove(doc);
+            }
         }
     }
     pub fn broadcast(&self, doc: &str, msg: WsFrame) {
         if let Some(subs) = self.inner.lock().get(doc) {
-            for s in subs { let _ = s.send(msg.clone()); }
+            for s in subs {
+                let _ = s.send(msg.clone());
+            }
         }
     }
 }
@@ -73,7 +81,9 @@ async fn run(
     pool: sqlx::PgPool,
     doc_id: String,
 ) {
-    let Ok(document_id) = uuid::Uuid::parse_str(&doc_id) else { return };
+    let Ok(document_id) = uuid::Uuid::parse_str(&doc_id) else {
+        return;
+    };
     let (out_tx, mut out_rx) = unbounded_channel::<WsFrame>();
     {
         let _guard = hub.content_lock.lock().await;
@@ -87,10 +97,16 @@ async fn run(
             tracing::error!(document = %doc_id, "failed to load document content");
             return;
         };
-        hub.inner.lock().entry(doc_id.clone()).or_default().push(out_tx.clone());
-        let _ = out_tx.send(WsFrame::Op { op: serde_json::json!({
-            "type": "doc_snapshot", "content": content.unwrap_or_default()
-        }) });
+        hub.inner
+            .lock()
+            .entry(doc_id.clone())
+            .or_default()
+            .push(out_tx.clone());
+        let _ = out_tx.send(WsFrame::Op {
+            op: serde_json::json!({
+                "type": "doc_snapshot", "content": content.unwrap_or_default()
+            }),
+        });
     }
 
     let (mut ws_tx, mut ws_rx) = socket.split();
@@ -104,14 +120,22 @@ async fn run(
             }
             message = ws_rx.next() => message,
         };
-        let Some(Ok(msg)) = msg else { break; };
+        let Some(Ok(msg)) = msg else {
+            break;
+        };
         match msg {
             Message::Text(s) => {
-                let Ok(frame) = serde_json::from_str::<WsFrame>(&s) else { continue };
+                let Ok(frame) = serde_json::from_str::<WsFrame>(&s) else {
+                    continue;
+                };
                 if let WsFrame::Op { op } = &frame {
                     if op.get("type").and_then(|v| v.as_str()) == Some("doc_content_update") {
-                        let Some(content) = op.get("content").and_then(|v| v.as_str()) else { continue };
-                        if content.len() > 1_048_576 { continue; }
+                        let Some(content) = op.get("content").and_then(|v| v.as_str()) else {
+                            continue;
+                        };
+                        if content.len() > 1_048_576 {
+                            continue;
+                        }
                         let _guard = hub.content_lock.lock().await;
                         let saved = sqlx::query(
                             "INSERT INTO document_content (document_id, content)
@@ -119,9 +143,13 @@ async fn run(
                              ON CONFLICT (document_id) DO UPDATE SET content = EXCLUDED.content, updated_at = now()",
                         ).bind(document_id).bind(content).execute(&pool).await;
                         match saved {
-                            Ok(result) if result.rows_affected() == 1 => hub.broadcast(&doc_id, frame),
+                            Ok(result) if result.rows_affected() == 1 => {
+                                hub.broadcast(&doc_id, frame)
+                            }
                             Ok(_) => tracing::warn!(document = %doc_id, "document does not exist"),
-                            Err(error) => tracing::error!(%error, document = %doc_id, "failed to save document"),
+                            Err(error) => {
+                                tracing::error!(%error, document = %doc_id, "failed to save document")
+                            }
                         }
                         continue;
                     }
@@ -129,17 +157,25 @@ async fn run(
                 if matches!(frame, WsFrame::Op { .. }) {
                     use ed_contracts::{topics::document as DT, EventMessage};
                     let envelope = EventMessage::new(
-                        DT::UPDATED, "doc.op",
+                        DT::UPDATED,
+                        "doc.op",
                         serde_json::json!({ "doc_id": doc_id, "frame": frame.clone() }),
                         "doc-service",
                     );
-                    let _ = outbox.append(&ed_persistence_postgres::make_outbox(
-                        DT::UPDATED, "Document", &doc_id, &envelope,
-                    )).await;
+                    let _ = outbox
+                        .append(&ed_persistence_postgres::make_outbox(
+                            DT::UPDATED,
+                            "Document",
+                            &doc_id,
+                            &envelope,
+                        ))
+                        .await;
                 }
                 hub.broadcast(&doc_id, frame);
             }
-            Message::Ping(p) => { let _ = ws_tx.send(Message::Pong(p)).await; }
+            Message::Ping(p) => {
+                let _ = ws_tx.send(Message::Pong(p)).await;
+            }
             Message::Close(_) => break,
             _ => {}
         }

@@ -77,24 +77,19 @@ pub async fn idempotency_middleware(
     let body_bytes: Bytes = match to_bytes(body, MAX_BODY).await {
         Ok(b) => b,
         Err(_) => {
-            return next
-                .run(Request::from_parts(parts, Body::empty()))
-                .await;
+            return next.run(Request::from_parts(parts, Body::empty())).await;
         }
     };
 
     let mut sha = Sha256::new();
     sha.update(&body_bytes);
-    let body_hash: String = sha
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let body_hash: String = sha.finalize().iter().map(|b| format!("{b:02x}")).collect();
 
     // Issue #255: include method + query + content-type so a
     // (token, POST /x?y=1) is not replayed as (token, POST /x?y=2),
     // and the same key isn't reused across content-types.
-    let redis_key = format!("idem:{principal}:{method}:{path}:{query}:{key}:{content_type}:{body_hash}");
+    let redis_key =
+        format!("idem:{principal}:{method}:{path}:{query}:{key}:{content_type}:{body_hash}");
     let req = Request::from_parts(parts, Body::from(body_bytes.clone()));
 
     // Cache hit?
@@ -148,15 +143,15 @@ pub async fn idempotency_middleware(
     let headers_map: HashMap<String, String> = parts
         .headers
         .iter()
-        .filter_map(|(k, v)| v.to_str().ok().map(|s| (k.as_str().to_string(), s.to_string())))
+        .filter_map(|(k, v)| {
+            v.to_str()
+                .ok()
+                .map(|s| (k.as_str().to_string(), s.to_string()))
+        })
         .collect();
     let mut sha = Sha256::new();
     sha.update(&body_bytes);
-    let body_sha_hex: String = sha
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let body_sha_hex: String = sha.finalize().iter().map(|b| format!("{b:02x}")).collect();
     let cached = Cached {
         status: parts.status.as_u16(),
         headers: headers_map,

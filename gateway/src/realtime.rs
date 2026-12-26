@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::mpsc::{channel, Receiver, Sender};
+use tokio::sync::mpsc::{channel, Sender};
 use tokio_stream::{wrappers::ReceiverStream, StreamExt as _};
 
 use crate::state::AppState;
@@ -45,14 +45,18 @@ pub struct SubscriberTable {
 impl SubscriberTable {
     pub fn add(&mut self, topic: &str, tx: Sender<serde_json::Value>) -> bool {
         let entry = self.by_topic.entry(topic.to_string()).or_default();
-        if entry.len() >= MAX_SUBSCRIBERS_PER_TOPIC { return false; }
+        if entry.len() >= MAX_SUBSCRIBERS_PER_TOPIC {
+            return false;
+        }
         entry.push(tx);
         true
     }
     pub fn remove(&mut self, topic: &str, tx: &Sender<serde_json::Value>) {
         if let Some(v) = self.by_topic.get_mut(topic) {
             v.retain(|s| !s.same_channel(tx));
-            if v.is_empty() { self.by_topic.remove(topic); }
+            if v.is_empty() {
+                self.by_topic.remove(topic);
+            }
         }
     }
 
@@ -60,6 +64,7 @@ impl SubscriberTable {
     /// `topic`. Patterns use RabbitMQ topic-exchange semantics:
     /// - `*` matches exactly one dot-delimited word
     /// - `#` matches zero or more words (must be the whole segment)
+    ///
     /// A pattern with no wildcards is treated as an exact-match key.
     pub fn broadcast(&mut self, topic: &str, msg: serde_json::Value) {
         let keys: Vec<String> = self.by_topic.keys().cloned().collect();
@@ -88,8 +93,12 @@ impl SubscriberTable {
 /// RabbitMQ-style topic pattern matcher.
 /// `*` matches exactly one word; `#` matches zero or more words.
 fn topic_matches(pattern: &str, topic: &str) -> bool {
-    if pattern == topic { return true; }
-    if !pattern.contains('*') && !pattern.contains('#') { return false; }
+    if pattern == topic {
+        return true;
+    }
+    if !pattern.contains('*') && !pattern.contains('#') {
+        return false;
+    }
     let p_parts: Vec<&str> = pattern.split('.').collect();
     let t_parts: Vec<&str> = topic.split('.').collect();
     match_wildcard(&p_parts, &t_parts)
@@ -99,21 +108,32 @@ fn topic_matches(pattern: &str, topic: &str) -> bool {
 /// namespaces. Issue #219: previously the SSE endpoint accepted arbitrary
 /// strings (`__proto__`, `..`, paths with `../`, etc.) as topic patterns.
 fn is_valid_topic_pattern(p: &str) -> bool {
-    if p.is_empty() || p.len() > 256 { return false; }
-    if p.contains("..") || p.contains('/') || p.contains('\\') { return false; }
+    if p.is_empty() || p.len() > 256 {
+        return false;
+    }
+    if p.contains("..") || p.contains('/') || p.contains('\\') {
+        return false;
+    }
     // only `*` and `#` are allowed as wildcards, only as full segments
     p.split('.').all(|seg| {
-        seg.is_empty() ||
-        seg == "*" ||
-        seg == "#" ||
-        (seg.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '*' || c == '#') &&
-         seg.matches('*').count() + seg.matches('#').count() == seg.chars().filter(|c| *c == '*' || *c == '#').count())
+        seg.is_empty()
+            || seg == "*"
+            || seg == "#"
+            || (seg
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '*' || c == '#')
+                && seg.matches('*').count() + seg.matches('#').count()
+                    == seg.chars().filter(|c| *c == '*' || *c == '#').count())
     })
 }
 
 fn match_wildcard(p: &[&str], t: &[&str]) -> bool {
-    if p.is_empty() && t.is_empty() { return true; }
-    if p.is_empty() { return false; }
+    if p.is_empty() && t.is_empty() {
+        return true;
+    }
+    if p.is_empty() {
+        return false;
+    }
     match p[0] {
         "#" => {
             // `#` matches the rest of the topic
@@ -123,9 +143,7 @@ fn match_wildcard(p: &[&str], t: &[&str]) -> bool {
             // `*` matches exactly one word
             !t.is_empty() && match_wildcard(&p[1..], &t[1..])
         }
-        exact => {
-            !t.is_empty() && t[0] == exact && match_wildcard(&p[1..], &t[1..])
-        }
+        exact => !t.is_empty() && t[0] == exact && match_wildcard(&p[1..], &t[1..]),
     }
 }
 
@@ -143,7 +161,7 @@ pub async fn sse(
         .split(',')
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .filter(|s| is_valid_topic_pattern(s))  // Issue #219
+        .filter(|s| is_valid_topic_pattern(s)) // Issue #219
         .collect();
     if topics.is_empty() {
         // Always subscribe to at least `room.#` so a misbehaving client
@@ -183,7 +201,11 @@ pub async fn sse(
             }
         }
     }
-    let guard = UnregisterOnDrop { sb: sb_drop, tx: tx.clone(), topics: topics_drop };
+    let guard = UnregisterOnDrop {
+        sb: sb_drop,
+        tx: tx.clone(),
+        topics: topics_drop,
+    };
 
     // Stream wrapper that owns the guard, ensuring it lives for the
     // full lifetime of the response and is dropped when the client
@@ -215,15 +237,17 @@ pub async fn sse(
             .unwrap_or("")
             .to_string();
         let data = serde_json::to_string(&msg).unwrap_or_default();
-        Ok::<_, Infallible>(
-            Event::default()
-                .event(topic)
-                .data(data)
-                .id(format!("{}-{}", client_id, uuid::Uuid::new_v4())),
-        )
+        Ok::<_, Infallible>(Event::default().event(topic).data(data).id(format!(
+            "{}-{}",
+            client_id,
+            uuid::Uuid::new_v4()
+        )))
     });
 
-    let stream = GuardedStream { inner, guard: Some(guard) };
+    let stream = GuardedStream {
+        inner,
+        guard: Some(guard),
+    };
 
     Sse::new(stream).keep_alive(
         KeepAlive::new()
@@ -234,9 +258,11 @@ pub async fn sse(
 
 /// Subscribe to RabbitMQ and republish to in-process channels.
 pub async fn start_rabbit_consumer(state: AppState) -> anyhow::Result<()> {
-    use lapin::{Connection, ConnectionProperties, ExchangeKind};
-    use lapin::options::{BasicConsumeOptions, ExchangeDeclareOptions, QueueBindOptions, QueueDeclareOptions};
+    use lapin::options::{
+        BasicConsumeOptions, ExchangeDeclareOptions, QueueBindOptions, QueueDeclareOptions,
+    };
     use lapin::types::FieldTable;
+    use lapin::{Connection, ConnectionProperties, ExchangeKind};
 
     let conn = Connection::connect(&state.rabbit_url, ConnectionProperties::default()).await?;
     let channel = conn.create_channel().await?;
@@ -246,7 +272,10 @@ pub async fn start_rabbit_consumer(state: AppState) -> anyhow::Result<()> {
         .exchange_declare(
             "ed.events",
             ExchangeKind::Topic,
-            ExchangeDeclareOptions { durable: true, ..Default::default() },
+            ExchangeDeclareOptions {
+                durable: true,
+                ..Default::default()
+            },
             FieldTable::default(),
         )
         .await?;
@@ -256,7 +285,10 @@ pub async fn start_rabbit_consumer(state: AppState) -> anyhow::Result<()> {
         .exchange_declare(
             "ed.realtime",
             ExchangeKind::Topic,
-            ExchangeDeclareOptions { durable: false, ..Default::default() },
+            ExchangeDeclareOptions {
+                durable: false,
+                ..Default::default()
+            },
             FieldTable::default(),
         )
         .await?;
@@ -266,12 +298,23 @@ pub async fn start_rabbit_consumer(state: AppState) -> anyhow::Result<()> {
     let q = channel
         .queue_declare(
             "ed.gateway.sse",
-            QueueDeclareOptions { durable: false, auto_delete: true, exclusive: true, ..Default::default() },
+            QueueDeclareOptions {
+                durable: false,
+                auto_delete: true,
+                exclusive: true,
+                ..Default::default()
+            },
             FieldTable::default(),
         )
         .await?;
     channel
-        .queue_bind(q.name().as_str(), "ed.events", "#", QueueBindOptions::default(), FieldTable::default())
+        .queue_bind(
+            q.name().as_str(),
+            "ed.events",
+            "#",
+            QueueBindOptions::default(),
+            FieldTable::default(),
+        )
         .await?;
 
     // Store the channel in shared state
@@ -281,7 +324,10 @@ pub async fn start_rabbit_consumer(state: AppState) -> anyhow::Result<()> {
         .basic_consume(
             q.name().as_str(),
             "ed-gateway-sse",
-            BasicConsumeOptions { no_ack: true, ..Default::default() },
+            BasicConsumeOptions {
+                no_ack: true,
+                ..Default::default()
+            },
             FieldTable::default(),
         )
         .await?;

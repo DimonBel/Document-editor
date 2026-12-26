@@ -1,11 +1,11 @@
+use crate::current_user::CurrentUser;
+use crate::verifier::JwtVerifier;
 use axum::{
     async_trait,
     extract::{FromRef, FromRequestParts},
     http::{header::AUTHORIZATION, request::Parts},
 };
-use crate::verifier::JwtVerifier;
 use ed_domain::UserId;
-use crate::current_user::CurrentUser;
 
 pub struct CurrentUserExtractor(pub CurrentUser);
 
@@ -29,14 +29,12 @@ where
                     axum::Json(serde_json::json!({"error": "missing bearer"})),
                 ))
             })?;
-        let claims = verifier
-            .verify(token)
-            .map_err(|e| {
-                axum::response::IntoResponse::into_response((
-                    axum::http::StatusCode::UNAUTHORIZED,
-                    axum::Json(serde_json::json!({"error": format!("invalid token: {e}")})),
-                ))
-            })?;
+        let claims = verifier.verify(token).map_err(|e| {
+            axum::response::IntoResponse::into_response((
+                axum::http::StatusCode::UNAUTHORIZED,
+                axum::Json(serde_json::json!({"error": format!("invalid token: {e}")})),
+            ))
+        })?;
         let id = uuid::Uuid::parse_str(&claims.sub).map_err(|_| {
             axum::response::IntoResponse::into_response((
                 axum::http::StatusCode::UNAUTHORIZED,

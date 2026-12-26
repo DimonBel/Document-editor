@@ -1,14 +1,20 @@
+use crate::error::PgError;
+use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use ed_contracts::{EventMessage, IEventMessage};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgPool, Postgres, Transaction};
 use uuid::Uuid;
-use ed_contracts::{EventMessage, IEventMessage};
-use crate::error::PgError;
-use async_trait::async_trait;
 
 /// Outbox row lifecycle states.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-pub enum OutboxStatus { Pending = 0, Retrying = 1, InFlight = 2, Sent = 3, DeadLettered = 4 }
+pub enum OutboxStatus {
+    Pending = 0,
+    Retrying = 1,
+    InFlight = 2,
+    Sent = 3,
+    DeadLettered = 4,
+}
 
 /// Default lease duration: how long a row stays in `InFlight` before
 /// a crashed relay is assumed and the row is auto-released back to
@@ -54,9 +60,14 @@ pub trait OutboxStore: Send + Sync {
     /// Release the lease on a row (e.g. relay shutting down). Sets
     /// status back to `Retrying` and schedules a fresh attempt.
     async fn release_lease(&self, id: Uuid, relay_id: &str) -> Result<(), PgError>;
+    /// Delete delivered rows older than a day and dead-lettered rows older
+    /// than thirty days. Returns the number of rows removed.
+    async fn purge_finished(&self) -> Result<u64, PgError>;
 }
 
-pub struct EfOutboxStore { pub pool: PgPool }
+pub struct EfOutboxStore {
+    pub pool: PgPool,
+}
 
 #[async_trait]
 impl OutboxStore for EfOutboxStore {
@@ -125,7 +136,7 @@ impl OutboxStore for EfOutboxStore {
              RETURNING o.id, o.occurred_at, o.topic, o.aggregate_type, o.aggregate_id,
                        o.correlation_id, o.payload, o.status, o.attempt_count,
                        o.last_error, o.next_attempt_at, o.lease_until, o.leased_to,
-                       o.sent_at, o.created_at"
+                       o.sent_at, o.created_at",
         )
         .bind(limit)
         .bind(lease_secs.to_string())
@@ -142,9 +153,11 @@ impl OutboxStore for EfOutboxStore {
             "UPDATE outbox_messages
              SET status = 3, sent_at = now(),
                  lease_until = NULL, leased_to = NULL
-             WHERE id = $1"
+             WHERE id = $1",
         )
-        .bind(id).execute(&self.pool).await?;
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 
@@ -157,10 +170,13 @@ impl OutboxStore for EfOutboxStore {
                  next_attempt_at = now() + ($3::int * interval '1 second'),
                  lease_until = NULL,
                  leased_to = NULL
-             WHERE id = $1"
+             WHERE id = $1",
         )
-        .bind(id).bind(err).bind(backoff_secs as i32)
-        .execute(&self.pool).await?;
+        .bind(id)
+        .bind(err)
+        .bind(backoff_secs as i32)
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 
@@ -169,9 +185,12 @@ impl OutboxStore for EfOutboxStore {
             "UPDATE outbox_messages
              SET status = 4, last_error = $2,
                  lease_until = NULL, leased_to = NULL
-             WHERE id = $1"
+             WHERE id = $1",
         )
-        .bind(id).bind(err).execute(&self.pool).await?;
+        .bind(id)
+        .bind(err)
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 
@@ -180,10 +199,24 @@ impl OutboxStore for EfOutboxStore {
             "UPDATE outbox_messages
              SET status = 1, lease_until = NULL, leased_to = NULL,
                  next_attempt_at = now()
-             WHERE id = $1 AND leased_to = $2 AND status = 2"
+             WHERE id = $1 AND leased_to = $2 AND status = 2",
         )
-        .bind(id).bind(relay_id).execute(&self.pool).await?;
+        .bind(id)
+        .bind(relay_id)
+        .execute(&self.pool)
+        .await?;
         Ok(())
+    }
+
+    async fn purge_finished(&self) -> Result<u64, PgError> {
+        let done = sqlx::query(
+            "DELETE FROM outbox_messages
+             WHERE (status = 3 AND sent_at < now() - interval '1 day')
+                OR (status = 4 AND created_at < now() - interval '30 days')",
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(done.rows_affected())
     }
 }
 
@@ -215,7 +248,7 @@ pub fn make_outbox<T: Serialize>(
         topic: topic.to_string(),
         aggregate_type: aggregate_type.to_string(),
         aggregate_id: aggregate_id.to_string(),
-        correlation_id: evt.correlation_id().to_string(),  // .correlation_id is a field; .to_string() via the trait via Display
+        correlation_id: evt.correlation_id().to_string(), // .correlation_id is a field; .to_string() via the trait via Display
         payload,
         status: OutboxStatus::Pending as i16,
         attempt_count: 0,
