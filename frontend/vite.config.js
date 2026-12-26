@@ -13,6 +13,16 @@ const gatewayWs   = gatewayBase.startsWith('https')
 
 export default defineConfig({
   plugins: [react()],
+  build: {
+    rollupOptions: {
+      output: {
+        // Libraries change less often than the application, so browsers keep them.
+        manualChunks: {
+          react: ['react', 'react-dom', 'react-router'],
+        },
+      },
+    },
+  },
   server: {
     port: 3000,
     host: '0.0.0.0',

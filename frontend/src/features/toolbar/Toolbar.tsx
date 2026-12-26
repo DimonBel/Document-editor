@@ -9,6 +9,9 @@ import {
   DeleteOutlined,
   UndoOutlined,
   RedoOutlined,
+  SelectOutlined,
+  DragOutlined,
+  UnorderedListOutlined,
 } from '@ant-design/icons';
 import { useCanvasStore } from '../../store/canvasStore';
 import { KEYBOARD_MAP } from '../canvas/tools/registry';
@@ -16,6 +19,8 @@ import { ToolType } from '../../types';
 import '../../styles/toolbar.css';
 
 const TOOLS: { key: ToolType; label: string; shortcut: string; icon: React.ReactNode }[] = [
+  { key: 'select', label: 'Select and move', shortcut: 'V', icon: <SelectOutlined /> },
+  { key: 'hand', label: 'Pan', shortcut: 'H', icon: <DragOutlined /> },
   { key: 'freehand', label: 'Freehand', shortcut: 'F', icon: <EditOutlined /> },
   { key: 'rectangle', label: 'Rectangle', shortcut: 'R', icon: <BorderOutlined /> },
   { key: 'ellipse', label: 'Ellipse', shortcut: 'E', icon: <RadiusUprightOutlined /> },
@@ -30,9 +35,10 @@ interface ToolbarProps {
   onUndo: () => void;
   onRedo: () => void;
   onClear: () => void;
+  onShowObjects: () => void;
 }
 
-export function Toolbar({ canUndo, canRedo, canClear, onUndo, onRedo, onClear }: ToolbarProps) {
+export function Toolbar({ canUndo, canRedo, canClear, onUndo, onRedo, onClear, onShowObjects }: ToolbarProps) {
   const {
     activeTool, setActiveTool,
     strokeColor, setStrokeColor,
@@ -44,7 +50,7 @@ export function Toolbar({ canUndo, canRedo, canClear, onUndo, onRedo, onClear }:
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (e.target instanceof Element && e.target.closest('input, textarea, [contenteditable]')) return;
+      if (e.target instanceof Element && e.target.closest('input, textarea, [contenteditable], .ant-modal')) return;
       const key = e.key.toLowerCase();
       if (e.ctrlKey || e.metaKey) {
         if (key === 'z' && !e.shiftKey) onUndo();
@@ -92,6 +98,10 @@ export function Toolbar({ canUndo, canRedo, canClear, onUndo, onRedo, onClear }:
           okText="Clear" onConfirm={onClear} disabled={!canClear}>
           <Button className="toolbar__btn" icon={<DeleteOutlined />} aria-label="Clear board" disabled={!canClear} />
         </Popconfirm>
+        <Tooltip title="Objects on the board" placement="bottom">
+          <Button className="toolbar__btn" icon={<UnorderedListOutlined />} aria-label="Objects"
+            onClick={onShowObjects} />
+        </Tooltip>
       </div>
 
       <Divider type="vertical" className="toolbar__divider" />
@@ -113,9 +123,12 @@ export function Toolbar({ canUndo, canRedo, canClear, onUndo, onRedo, onClear }:
             <div className="toolbar__color-wrap">
               <span className="toolbar__color-label">Fill</span>
               <ColorPicker
-                value={fillColor === 'transparent' ? '#ffffff' : fillColor}
+                value={fillColor === 'transparent' ? null : fillColor}
                 onChange={(c) => setFillColor(c.toHexString())}
+                allowClear
+                onClear={() => setFillColor('transparent')}
                 size="small"
+                aria-label="Fill colour"
               />
             </div>
           </Tooltip>
@@ -131,6 +144,7 @@ export function Toolbar({ canUndo, canRedo, canClear, onUndo, onRedo, onClear }:
           max={40}
           value={strokeWidth}
           onChange={setStrokeWidth}
+          ariaLabelForHandle="Stroke width"
           tooltip={{ formatter: (v) => `${v}px` }}
           style={{ width: 96 }}
         />

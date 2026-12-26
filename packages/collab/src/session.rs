@@ -163,7 +163,9 @@ impl<L: UpdateLog> Session<'_, L> {
                 .await
             }
             SyncProtocol::Sync(SyncMessage::SyncStep2(update) | SyncMessage::Update(update)) => {
-                self.store(update).await
+                self.store(update).await?;
+                // Lets the client say truthfully that the change is saved.
+                send(socket, protocol::saved_message()).await
             }
             // Cursors and presence are only passed on. The sender gets its own
             // back too, so that a member who is alone still hears from us.

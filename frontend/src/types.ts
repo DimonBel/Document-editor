@@ -9,6 +9,7 @@ export interface DocInfo {
 export interface RoomInfo {
   id: string;
   name: string;
+  role?: 'owner' | 'member';
   created_at?: string;
   client_count?: number;
   latex_source?: string | null;
@@ -33,7 +34,7 @@ export interface DrawElement {
   [key: string]: unknown;
 }
 
-export type ToolType = 'freehand' | 'rectangle' | 'ellipse' | 'text' | 'eraser';
+export type ToolType = 'select' | 'hand' | 'freehand' | 'rectangle' | 'ellipse' | 'text' | 'eraser';
 
 export interface Point {
   x: number;
@@ -45,7 +46,6 @@ export interface ToolContext {
   strokeColor: string;
   fillColor: string;
   strokeWidth: number;
-  addElement: (type: string, data: Record<string, unknown>) => void;
 }
 
 export interface DraftResult {
@@ -56,6 +56,7 @@ export interface DraftResult {
 export interface Tool {
   onStart: (ctx: ToolContext) => DraftResult | null;
   onMove: (ctx: { draft: DraftResult; pos: Point }) => DraftResult | null;
-  onCommit: (ctx: { draft: DraftResult; addElement: (type: string, data: Record<string, unknown>) => void }) => DraftResult | null;
+  /** The finished shape, or null when there is nothing worth keeping. */
+  onCommit: (ctx: { draft: DraftResult }) => DraftResult | null;
   cursor: string;
 }

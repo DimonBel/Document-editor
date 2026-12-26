@@ -39,7 +39,7 @@ export function CreateDocForm({ onCreated, createDoc, onCancel }: CreateDocFormP
         prefix={<PlusOutlined />}
         placeholder="New document title…"
         value={title}
-        maxLength={60}
+        maxLength={200}
         onChange={(e) => setTitle(e.target.value)}
         onPressEnter={submit}
       />

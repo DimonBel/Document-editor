@@ -24,6 +24,7 @@ export function SymbolPalette({ onInsert, children }: Props) {
             <button
               className="ltx-symbol-btn"
               type="button"
+              aria-label={sym.label}
               onClick={() => onInsert(sym.cmd)}
             >
               {sym.glyph}

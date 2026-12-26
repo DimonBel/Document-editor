@@ -43,7 +43,8 @@ interface TextElement extends DrawElement {
   color: string;
 }
 
-export function renderElement(el: DrawElement | null): React.ReactNode {
+/** `interactive` shapes can be picked; thin lines get a wider area to hit. */
+export function renderElement(el: DrawElement | null, interactive = false): React.ReactNode {
   if (!el?.type) return null;
 
   switch (el.type) {
@@ -59,7 +60,8 @@ export function renderElement(el: DrawElement | null): React.ReactNode {
           lineCap="round"
           lineJoin="round"
           globalCompositeOperation="source-over"
-          listening={false}
+          listening={interactive}
+          hitStrokeWidth={18}
         />
       );
     }
@@ -93,7 +95,8 @@ export function renderElement(el: DrawElement | null): React.ReactNode {
           stroke={e.color ?? '#000'}
           strokeWidth={2}
           fill={e.fill && e.fill !== 'transparent' ? e.fill : undefined}
-          listening={false}
+          listening={interactive}
+          hitStrokeWidth={18}
         />
       );
     }
@@ -110,7 +113,8 @@ export function renderElement(el: DrawElement | null): React.ReactNode {
           stroke={e.color ?? '#000'}
           strokeWidth={2}
           fill={e.fill && e.fill !== 'transparent' ? e.fill : undefined}
-          listening={false}
+          listening={interactive}
+          hitStrokeWidth={18}
         />
       );
     }
@@ -125,7 +129,8 @@ export function renderElement(el: DrawElement | null): React.ReactNode {
           text={e.content ?? ''}
           fontSize={e.fontSize ?? 18}
           fill={e.color ?? '#000'}
-          listening={false}
+          listening={interactive}
+          hitStrokeWidth={18}
         />
       );
     }

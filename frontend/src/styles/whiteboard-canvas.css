@@ -9,3 +9,15 @@
   touch-action: none;
   overflow: hidden;
 }
+
+.canvas-text-input {
+  position: absolute;
+  min-width: 160px;
+  padding: 0;
+  border: none;
+  border-bottom: 1px dashed currentColor;
+  background: transparent;
+  font-family: Arial, sans-serif;
+  line-height: 1;
+  outline: none;
+}

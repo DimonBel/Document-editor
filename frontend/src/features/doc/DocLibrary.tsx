@@ -7,8 +7,10 @@ import {
   TeamOutlined,
   RightOutlined,
 } from '@ant-design/icons';
-import { useDocList } from './useDocList';
+import { useDocumentActions, useDocuments } from './queries';
+import { ItemMenu } from '../../shared/components/ItemMenu';
 import { CreateDocForm } from './CreateDocForm';
+import { useDialogFocus } from '../../shared/components/useDialogFocus';
 import { DocInfo } from '../../types';
 import '../../styles/document-library.css';
 
@@ -22,9 +24,12 @@ interface DocLibraryProps {
  * Documents screen, the workspace dashboard, and the editor picker.
  */
 export function DocLibrary({ activeId, onSelect }: DocLibraryProps) {
-  const { docs, loading, error, createDoc, refresh } = useDocList();
+  // Refreshing keeps the old list on screen; only the first load shows a spinner.
+  const { data: docs = [], isPending, error, refetch } = useDocuments();
+  const { create, rename, remove } = useDocumentActions();
   const [searchTerm, setSearchTerm] = useState('');
   const [showCreate, setShowCreate] = useState(false);
+  const createDialog = useDialogFocus();
 
   const filteredDocs = docs.filter(doc =>
     doc.title.toLowerCase().includes(searchTerm.trim().toLowerCase()),
@@ -50,15 +55,15 @@ export function DocLibrary({ activeId, onSelect }: DocLibraryProps) {
         </Button>
       </div>
 
-      {loading ? (
+      {isPending ? (
         <div className="doc-library__status" role="status">
           <Spin />
           <span>Loading documents…</span>
         </div>
-      ) : error ? (
+      ) : error && docs.length === 0 ? (
         <div className="doc-library__status doc-library__status--error" role="alert">
-          <span>{error}</span>
-          <Button size="small" onClick={refresh}>Retry</Button>
+          <span>{error.message}</span>
+          <Button size="small" onClick={() => void refetch()}>Retry</Button>
         </div>
       ) : filteredDocs.length === 0 ? (
         <div className="doc-library__empty">
@@ -73,7 +78,7 @@ export function DocLibrary({ activeId, onSelect }: DocLibraryProps) {
       ) : (
         <ul className="doc-library__list">
           {filteredDocs.map(doc => (
-            <li key={doc.id}>
+            <li key={doc.id} className="doc-library__row">
               <button
                 type="button"
                 className={`doc-library__item${doc.id === activeId ? ' doc-library__item--active' : ''}`}
@@ -89,6 +94,12 @@ export function DocLibrary({ activeId, onSelect }: DocLibraryProps) {
                 )}
                 <RightOutlined className="doc-library__chevron" aria-hidden />
               </button>
+              <ItemMenu
+                kind="document"
+                name={doc.title}
+                onRename={(title) => rename({ id: doc.id, title })}
+                onDelete={doc.role === 'owner' ? () => remove(doc.id) : undefined}
+              />
             </li>
           ))}
         </ul>
@@ -101,15 +112,18 @@ export function DocLibrary({ activeId, onSelect }: DocLibraryProps) {
         footer={null}
         width={400}
         destroyOnHidden
+        afterOpenChange={createDialog.afterOpenChange}
       >
-        <CreateDocForm
-          createDoc={createDoc}
-          onCreated={(doc) => {
-            setShowCreate(false);
-            onSelect(doc);
-          }}
-          onCancel={() => setShowCreate(false)}
-        />
+        <div ref={createDialog.content}>
+          <CreateDocForm
+            createDoc={create}
+            onCreated={(doc) => {
+              setShowCreate(false);
+              onSelect(doc);
+            }}
+            onCancel={() => setShowCreate(false)}
+          />
+        </div>
       </Modal>
     </div>
   );

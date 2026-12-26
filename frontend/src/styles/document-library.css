@@ -35,7 +35,7 @@
 }
 
 .doc-library__status--error {
-  color: var(--color-error, #b42318);
+  color: var(--color-error);
 }
 
 .doc-library__empty {
@@ -54,7 +54,7 @@
 
 .doc-library__empty > .anticon {
   font-size: 24px;
-  color: var(--color-neutral-400);
+  color: var(--color-neutral-500);
 }
 
 .doc-library__list {
@@ -120,7 +120,7 @@
 .doc-library__chevron {
   flex-shrink: 0;
   font-size: 10px;
-  color: var(--color-neutral-400);
+  color: var(--color-neutral-500);
 }
 
 @media (max-width: 520px) {
@@ -135,4 +135,16 @@
   .doc-library__controls .ant-btn-primary {
     width: 100%;
   }
+}
+
+.doc-library__row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 4px;
+}
+
+.doc-library__row .doc-library__item {
+  flex: 1;
+  min-width: 0;
 }

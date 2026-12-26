@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { defaultKeymap, indentWithTab } from '@codemirror/commands';
-import { bracketMatching, defaultHighlightStyle, indentOnInput, syntaxHighlighting } from '@codemirror/language';
+import { bracketMatching, indentOnInput } from '@codemirror/language';
 import { EditorState } from '@codemirror/state';
 import { drawSelection, EditorView, highlightActiveLine, keymap, lineNumbers } from '@codemirror/view';
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
@@ -34,7 +34,6 @@ export function LatexSource({ text, awareness, onCreateEditor }: Props) {
           drawSelection(),
           indentOnInput(),
           bracketMatching(),
-          syntaxHighlighting(defaultHighlightStyle),
           keymap.of([
             // Ctrl+Enter compiles; it must not also add a line.
             { key: 'Mod-Enter', run: () => true },

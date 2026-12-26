@@ -37,6 +37,24 @@ export function useSharedArray<T>(array: Y.Array<T> | undefined): T[] {
   return items;
 }
 
+/** The entries of a shared map, kept up to date. */
+export function useSharedMap<T>(map: Y.Map<T> | undefined): ReadonlyMap<string, T> {
+  const [entries, setEntries] = useState<ReadonlyMap<string, T>>(new Map());
+
+  useEffect(() => {
+    if (!map) {
+      setEntries(new Map());
+      return;
+    }
+    const update = () => setEntries(new Map(map));
+    update();
+    map.observe(update);
+    return () => map.unobserve(update);
+  }, [map]);
+
+  return entries;
+}
+
 export function replaceText(text: Y.Text, content: string): void {
   text.doc?.transact(() => {
     text.delete(0, text.length);

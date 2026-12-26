@@ -1,22 +1,24 @@
+import type { CollabState } from '../../core/collab/useCollabSession';
 import '../../styles/status-badge.css';
 
-type Status = 'connected' | 'disconnected' | 'reconnecting';
-
-interface StatusBadgeProps {
-  status: Status;
+function describe({ connected, synced, save }: CollabState): { tone: string; label: string } {
+  if (save === 'rejected') return { tone: 'failed', label: 'Not saved: too large' };
+  if (!synced) return { tone: 'waiting', label: 'Connecting…' };
+  if (!connected) {
+    return save === 'pending'
+      ? { tone: 'warning', label: 'Offline, not saved yet' }
+      : { tone: 'warning', label: 'Reconnecting…' };
+  }
+  return save === 'pending' ? { tone: 'waiting', label: 'Saving…' } : { tone: 'ok', label: 'Saved' };
 }
 
-const LABELS: Record<Status, string> = {
-  connected: 'Connected',
-  disconnected: 'Offline',
-  reconnecting: 'Reconnecting…',
-};
-
-export function StatusBadge({ status }: StatusBadgeProps) {
+/** Says truthfully whether the work on screen is stored. */
+export function StatusBadge({ state }: { state: CollabState }) {
+  const { tone, label } = describe(state);
   return (
-    <span className={`status-badge status-badge--${status}`} role="status">
+    <span className={`status-badge status-badge--${tone}`} role="status">
       <span className="status-badge__dot" aria-hidden />
-      {LABELS[status] ?? status}
+      {label}
     </span>
   );
 }

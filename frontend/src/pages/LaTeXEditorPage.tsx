@@ -1,13 +1,19 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { Button, Tooltip, Tag, Dropdown, Drawer, Modal, Tabs, type MenuProps } from 'antd';
-import { PlayCircleOutlined, LoadingOutlined, TeamOutlined, SaveOutlined, FilePdfOutlined, FileWordOutlined, FileTextOutlined, DownOutlined, DownloadOutlined, UnorderedListOutlined, ShareAltOutlined } from '@ant-design/icons';
+import { useNavigate, useParams } from 'react-router';
+import { Button, Dropdown, Drawer, message, Modal, Tabs, type MenuProps } from 'antd';
+import { PlayCircleOutlined, LoadingOutlined, TeamOutlined, SaveOutlined, HistoryOutlined, FilePdfOutlined, FileWordOutlined, FileTextOutlined, DownOutlined, DownloadOutlined, UnorderedListOutlined, ShareAltOutlined } from '@ant-design/icons';
 import { EditorView } from '@codemirror/view';
 import { useLatexExport } from '../features/latex/workspace/useLatexExport';
 import { useLatexPreview } from '../features/latex/preview/useLatexPreview';
 import { LatexPreviewPanel } from '../features/latex/preview/LatexPreviewPanel';
 import { usePaneLayout } from '../features/latex/workspace/usePaneLayout';
-import { LatexRoomDialogs } from '../features/latex/collaboration/LatexRoomDialogs';
-import { useLatexRoom } from '../features/latex/collaboration/useLatexRoom';
+import { JoinRoomDialog, SaveVersionDialog } from '../features/latex/collaboration/LatexRoomDialogs';
+import { VersionHistory } from '../features/latex/history/VersionHistory';
+import { useRoom, useRoomActions } from '../features/room/queries';
+import { useDocumentTitle } from '../app/useDocumentTitle';
+import { ApiError } from '../core/api/roomsApi';
+import { ItemMenu } from '../shared/components/ItemMenu';
+import { StatusBadge } from '../shared/components/StatusBadge';
 import { OutlinePanel } from '../features/latex/OutlinePanel';
 import { TEMPLATES } from '../features/latex/editor/templates';
 import { ShareDialog } from '../features/sharing/ShareDialog';
@@ -22,14 +28,30 @@ import '../styles/latex/editor.css';
 import '../styles/latex/preview.css';
 import '../styles/latex/workspace.css';
 
-export function LaTeXEditorPage({ onBack }: { onBack: () => void }) {
+export function LaTeXEditorPage() {
+  const { roomId } = useParams();
+  const navigate = useNavigate();
   const { email, id: accountId } = useAccount();
   const draft = useSoloDraft(accountId, TEMPLATES[0].source);
-  const { roomId, currentRoomName, leaveLatexRoom, showRoomModal, setShowRoomModal, showCommitModal,
-    setShowCommitModal, roomName, setRoomName, rooms, loadingRooms, fetchRooms, handleJoinRoom,
-    handleCreateRoom, handleLeaveRoom, handleCommit } = useLatexRoom();
-  const { session, connected, synced } = useCollabSession('room', roomId, email, leaveLatexRoom);
+  const { data: room, error: roomError } = useRoom(roomId);
+  const { rename, remove } = useRoomActions();
+  const leave = useCallback(() => void navigate('/latex', { replace: true }), [navigate]);
+  const collab = useCollabSession('room', roomId ?? null, email, leave);
+  const { session, synced } = collab;
   const peers = usePeers(session?.provider.awareness);
+  const [joinOpen, setJoinOpen] = useState(false);
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const roomName = room?.name ?? 'Room';
+  useDocumentTitle(roomId ? `${roomName} · LaTeX` : 'LaTeX');
+
+  useEffect(() => {
+    if (roomError instanceof ApiError && roomError.status === 404) {
+      message.error('Room not found');
+      leave();
+    }
+  }, [roomError, leave]);
+
   // In a room the editor shows the shared source, once it has arrived.
   const text = !roomId ? draft : synced ? session?.doc.getText('latex') : undefined;
   const source = useSharedText(text);
@@ -133,30 +155,39 @@ export function LaTeXEditorPage({ onBack }: { onBack: () => void }) {
     setMobileView('source');
   }, []);
 
-  const showExport = status === 'success' || exporting;
   const editorBasis = `calc(${(editorRatio * 100).toFixed(2)}% - ${(editorRatio * 202).toFixed(2)}px)`;
 
   return (
     <div className="ltx-page">
       <header className="ltx-header">
         <div className="ltx-header__left">
-          <Button className="ltx-back" onClick={onBack}>← Workspace</Button>
           <h1 className="ltx-title">LaTeX Editor</h1>
           {roomId && (
-            <Tag className="ltx-room-tag">{currentRoomName}</Tag>
+            <>
+              <span className="ltx-room-tag">{roomName}</span>
+              {room && (
+                <ItemMenu
+                  kind="room"
+                  name={room.name}
+                  onRename={(next) => rename({ id: room.id, name: next })}
+                  onDelete={room.role === 'owner' ? async () => {
+                    await remove(room.id);
+                    leave();
+                  } : undefined}
+                />
+              )}
+            </>
           )}
         </div>
 
         <div className="ltx-header__right">
-          {roomId && (
-            <Tag color={connected ? 'green' : 'gold'} className="ltx-connected-tag">
-              {connected ? 'Connected' : 'Reconnecting…'}
-            </Tag>
-          )}
+          {roomId
+            ? <StatusBadge state={collab} />
+            : <span className="ltx-draft-note">Draft, kept in this browser</span>}
           <div className="ltx-compile-status" role="status">
-          {status === 'success'   && <span className="ltx-badge ltx-badge--success">Compiled</span>}
-          {status === 'error'     && <span className="ltx-badge ltx-badge--error">Error</span>}
-          {status === 'compiling' && <span className="ltx-badge ltx-badge--loading"><LoadingOutlined spin /> Compiling…</span>}
+            {status === 'success'   && <span className="ltx-badge ltx-badge--success">Compiled</span>}
+            {status === 'error'     && <span className="ltx-badge ltx-badge--error">Error</span>}
+            {status === 'compiling' && <span className="ltx-badge ltx-badge--loading"><LoadingOutlined spin /> Compiling…</span>}
           </div>
 
           <Button
@@ -174,53 +205,45 @@ export function LaTeXEditorPage({ onBack }: { onBack: () => void }) {
             </Button>
           </Dropdown>
 
-          <Tooltip title={roomId ? 'Leave room' : 'Join or create room'}>
-            <Button
-              className="ltx-room-btn"
-              icon={<TeamOutlined />}
-              onClick={() => {
-                fetchRooms();
-                setShowRoomModal(true);
-              }}
-              aria-label={roomId ? 'Leave room' : 'Join room'}
-            >
-              <span className="ltx-btn-label">{roomId ? 'Leave room' : 'Join room'}</span>
-            </Button>
-          </Tooltip>
+          <Button
+            className="ltx-room-btn"
+            icon={<TeamOutlined />}
+            onClick={roomId ? leave : () => setJoinOpen(true)}
+            aria-label={roomId ? 'Leave room' : 'Join or create room'}
+          >
+            <span className="ltx-btn-label">{roomId ? 'Leave room' : 'Join room'}</span>
+          </Button>
 
           {roomId && (
-            <Button icon={<ShareAltOutlined />} onClick={() => setShareOpen(true)} aria-label="Share room">
-              <span className="ltx-btn-label">Share</span>
-            </Button>
-          )}
-
-          {roomId && (
-            <Tooltip title="Commit all changes">
+            <>
+              <Button icon={<ShareAltOutlined />} onClick={() => setShareOpen(true)} aria-label="Share room">
+                <span className="ltx-btn-label">Share</span>
+              </Button>
+              <Button icon={<HistoryOutlined />} onClick={() => setHistoryOpen(true)} aria-label="Version history">
+                <span className="ltx-btn-label">History</span>
+              </Button>
               <Button
                 icon={<SaveOutlined />}
-                type="primary"
-                ghost
-                onClick={() => setShowCommitModal(true)}
+                onClick={() => setSaveOpen(true)}
                 disabled={!source.trim()}
-                aria-label="Commit"
+                aria-label="Save version"
               >
-                <span className="ltx-btn-label">Commit</span>
+                <span className="ltx-btn-label">Save version</span>
               </Button>
-            </Tooltip>
+            </>
           )}
 
-          {showExport && (
-            <Dropdown menu={{ items: exportItems }} trigger={['click']}>
-              <Button
-                className="ltx-export-btn"
-                icon={exporting ? <LoadingOutlined spin /> : <DownloadOutlined />}
-                aria-label="Export PDF"
-                title="Export as PDF or DOCX"
-              >
-                <span className="ltx-btn-label">{exporting ? 'Exporting…' : 'Export PDF'}</span>
-              </Button>
-            </Dropdown>
-          )}
+          <Dropdown menu={{ items: exportItems }} trigger={['click']}>
+            <Button
+              className="ltx-export-btn"
+              icon={exporting ? <LoadingOutlined spin /> : <DownloadOutlined />}
+              aria-label="Export"
+              title="Export as PDF or DOCX"
+              disabled={!source.trim()}
+            >
+              <span className="ltx-btn-label">{exporting ? 'Exporting…' : 'Export'}</span>
+            </Button>
+          </Dropdown>
 
           <Button type="primary"
             icon={status === 'compiling' ? <LoadingOutlined /> : <PlayCircleOutlined />}
@@ -297,20 +320,20 @@ export function LaTeXEditorPage({ onBack }: { onBack: () => void }) {
         />
       </Drawer>
 
-      {roomId && (
-        <ShareDialog kind="room" id={roomId} open={shareOpen} onClose={() => setShareOpen(false)} />
-      )}
-
       {modalHolder}
-      <LatexRoomDialogs
-        showRoomModal={showRoomModal} setShowRoomModal={setShowRoomModal}
-        showCommitModal={showCommitModal} setShowCommitModal={setShowCommitModal}
-        roomId={roomId} currentRoomName={currentRoomName} roomName={roomName}
-        setRoomName={setRoomName} rooms={rooms} loadingRooms={loadingRooms}
-        handleLeaveRoom={handleLeaveRoom} handleCreateRoom={handleCreateRoom}
-        handleJoinRoom={handleJoinRoom} handleCommit={() => handleCommit(source)}
-        source={source}
-      />
+      <JoinRoomDialog open={joinOpen} onClose={() => setJoinOpen(false)} onJoin={(id) => {
+        setJoinOpen(false);
+        void navigate(`/latex/${id}`);
+      }} />
+      {roomId && (
+        <>
+          <ShareDialog kind="room" id={roomId} open={shareOpen} onClose={() => setShareOpen(false)} />
+          <SaveVersionDialog roomId={roomId} roomName={roomName} source={source}
+            open={saveOpen} onClose={() => setSaveOpen(false)} />
+          <VersionHistory roomId={roomId} open={historyOpen} onClose={() => setHistoryOpen(false)}
+            onRestore={text ? (content) => replaceText(text, content) : undefined} />
+        </>
+      )}
     </div>
   );
 }

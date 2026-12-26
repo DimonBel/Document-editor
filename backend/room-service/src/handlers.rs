@@ -75,6 +75,16 @@ pub async fn list_rooms(
     ))
 }
 
+pub async fn rename_room(
+    State(app): State<AppState>,
+    Extension(user): Extension<User>,
+    Path(id): Path<Uuid>,
+    Json(body): Json<CreateRoomIn>,
+) -> AppResult<Json<RoomOut>> {
+    let (room, role) = app.rooms.rename(user.id, id, &body.name).await?;
+    Ok(Json(RoomOut::new(room, role)))
+}
+
 pub async fn create_room(
     State(app): State<AppState>,
     Extension(user): Extension<User>,

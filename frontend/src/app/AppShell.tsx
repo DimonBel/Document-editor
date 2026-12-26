@@ -1,11 +1,11 @@
-import { useState, type ReactNode } from 'react';
+import { Suspense, useState } from 'react';
 import {
   Button,
   Drawer,
   Layout,
   Menu,
   message,
-  type MenuProps,
+  Spin,
 } from 'antd';
 import {
   HomeOutlined,
@@ -15,43 +15,31 @@ import {
   MenuOutlined,
   LogoutOutlined,
 } from '@ant-design/icons';
-import { useAccount } from '../features/account/accountContext';
+import { Outlet, useLocation, useNavigate } from 'react-router';
+import { useAccount, useSignOut } from '../features/account/accountContext';
+import { ErrorBoundary } from '../shared/components/ErrorBoundary';
 import '../styles/app-shell.css';
-
-export type AppSection = 'workspace' | 'documents' | 'whiteboard' | 'latex';
 
 const { Sider, Content } = Layout;
 
-const NAV_ITEMS = [
-  { key: 'workspace', icon: <HomeOutlined />, label: 'Workspace' },
-  { key: 'documents', icon: <FileTextOutlined />, label: 'Documents' },
-  { key: 'whiteboard', icon: <FormOutlined />, label: 'Whiteboard' },
-  { key: 'latex', icon: <CodeOutlined />, label: 'LaTeX' },
+const SECTIONS = [
+  { key: '/', icon: <HomeOutlined />, label: 'Workspace', match: /^\/$/ },
+  { key: '/documents', icon: <FileTextOutlined />, label: 'Documents', match: /^\/(documents|doc\/)/ },
+  { key: '/whiteboard', icon: <FormOutlined />, label: 'Whiteboard', match: /^\/(whiteboard|room\/)/ },
+  { key: '/latex', icon: <CodeOutlined />, label: 'LaTeX', match: /^\/latex/ },
 ];
 
-const SECTION_LABELS: Record<AppSection, string> = {
-  workspace: 'Workspace',
-  documents: 'Documents',
-  whiteboard: 'Whiteboard',
-  latex: 'LaTeX Editor',
-};
-
-interface AppShellProps {
-  active: AppSection;
-  onNavigate: (section: AppSection) => void;
-  onSignOut: () => Promise<void>;
-  children: ReactNode;
-}
-
-export function AppShell({ active, onNavigate, onSignOut, children }: AppShellProps) {
+export function AppShell() {
   const account = useAccount();
+  const onSignOut = useSignOut();
+  const navigate = useNavigate();
+  const { pathname } = useLocation();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
-  const navigate = (section: AppSection) => {
-    setDrawerOpen(false);
-    onNavigate(section);
-  };
+  const active = SECTIONS.find((section) => section.match.test(pathname)) ?? SECTIONS[0];
+  // The LaTeX editor needs the width, so its navigation is a narrow rail.
+  const compact = active.key === '/latex';
 
   const signOut = async () => {
     setSigningOut(true);
@@ -63,40 +51,45 @@ export function AppShell({ active, onNavigate, onSignOut, children }: AppShellPr
     }
   };
 
-  const menuItems: MenuProps['items'] = NAV_ITEMS;
-
-  const navPanel = (
-    <div className="app-nav">
-      <div className="app-nav__brand">Collaboration Hub</div>
+  const navPanel = (collapsed: boolean) => (
+    <nav className={`app-nav${collapsed ? ' app-nav--compact' : ''}`} aria-label="Main">
+      <div className="app-nav__brand">{collapsed ? 'CH' : 'Collaboration Hub'}</div>
       <Menu
         className="app-nav__menu"
         mode="inline"
-        items={menuItems}
-        selectedKeys={[active]}
-        onClick={({ key }) => navigate(key as AppSection)}
+        inlineCollapsed={collapsed}
+        items={SECTIONS.map(({ key, icon, label }) => ({ key, icon, label }))}
+        selectedKeys={[active.key]}
+        onClick={({ key }) => {
+          setDrawerOpen(false);
+          void navigate(key);
+        }}
       />
       <div className="app-nav__account">
-        <div className="app-nav__email" title={account.email}>
-          {account.email}
-        </div>
+        {!collapsed && (
+          <div className="app-nav__email" title={account.email}>
+            {account.email}
+          </div>
+        )}
         <Button
           type="text"
           size="small"
           icon={<LogoutOutlined />}
           loading={signingOut}
           onClick={signOut}
+          aria-label="Sign out"
         >
-          Sign out
+          {!collapsed && 'Sign out'}
         </Button>
       </div>
-    </div>
+    </nav>
   );
 
   return (
-    <Layout className="app-shell" hasSider={active !== 'latex'}>
-      {active !== 'latex' && <Sider width={232} className="app-shell__sider" theme="light" trigger={null}>
-        {navPanel}
-      </Sider>}
+    <Layout className="app-shell" hasSider>
+      <Sider width={232} collapsedWidth={56} collapsed={compact} className="app-shell__sider" theme="light" trigger={null}>
+        {navPanel(compact)}
+      </Sider>
       <Layout className="app-shell__main">
         <header className="app-mobilebar">
           <Button
@@ -106,9 +99,16 @@ export function AppShell({ active, onNavigate, onSignOut, children }: AppShellPr
             onClick={() => setDrawerOpen(true)}
           />
           <span className="app-mobilebar__brand">Collaboration Hub</span>
-          <span className="app-mobilebar__active">{SECTION_LABELS[active]}</span>
+          <span className="app-mobilebar__active">{active.label}</span>
         </header>
-        <Content className="app-shell__content">{children}</Content>
+        <Content className="app-shell__content">
+          {/* A new screen starts without the previous one's error. */}
+          <ErrorBoundary key={pathname.split('/')[1]}>
+            <Suspense fallback={<div className="app-shell__loading" role="status"><Spin /> Loading…</div>}>
+              <Outlet />
+            </Suspense>
+          </ErrorBoundary>
+        </Content>
       </Layout>
       <Drawer
         className="app-drawer"
@@ -118,7 +118,7 @@ export function AppShell({ active, onNavigate, onSignOut, children }: AppShellPr
         width={264}
         title="Navigation"
       >
-        {navPanel}
+        {navPanel(false)}
       </Drawer>
     </Layout>
   );

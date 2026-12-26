@@ -15,4 +15,9 @@ export const docsApi = {
     method: 'POST',
     body: JSON.stringify({ title }),
   }),
+  rename: (id: string, title: string) => requestJson<DocInfo>(`${BASE}/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: JSON.stringify({ title }),
+  }),
+  remove: (id: string) => requestJson<void>(`${BASE}/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };

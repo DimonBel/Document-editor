@@ -20,7 +20,7 @@ export function useLatexExport(source: string, iframeRef: RefObject<HTMLIFrameEl
     if (exporting.current) return;
     const target = iframeRef.current?.contentWindow;
     if (!target) {
-      message.error('Preview is not ready yet');
+      message.error('Compile first, so there is a preview to save.');
       return;
     }
     exporting.current = true;

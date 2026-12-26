@@ -38,11 +38,12 @@
 
 .wb-header__sep {
   flex-shrink: 0;
-  color: var(--color-neutral-400);
+  color: var(--color-neutral-500);
 }
 
 .wb-header__room {
   min-width: 0;
+  font-size: var(--text-base);
   font-weight: 600;
   color: var(--color-neutral-900);
   white-space: nowrap;
@@ -86,4 +87,32 @@
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
+}
+
+.zoom-controls {
+  position: absolute;
+  right: var(--space-3);
+  bottom: var(--space-3);
+  display: flex;
+  align-items: center;
+  padding: 2px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  z-index: var(--z-toolbar);
+}
+
+.objects-item.ant-list-item {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+@media (max-width: 1100px) {
+  .zoom-controls {
+    bottom: auto;
+    top: var(--space-3);
+    left: var(--space-3);
+    right: auto;
+  }
 }

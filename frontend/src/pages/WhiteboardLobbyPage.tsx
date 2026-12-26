@@ -1,26 +1,29 @@
 import { useState } from 'react';
 import { Card, Input, Button, Divider, Space, Typography, message } from 'antd';
 import { EnterOutlined } from '@ant-design/icons';
-import { useRoomStore } from '../../store/roomStore';
-import { useAccount } from '../account/accountContext';
-import { useRoomList } from './useRoomList';
-import { CreateRoomForm } from './CreateRoomForm';
-import { RoomList } from './RoomList';
-import { RoomInfo } from '../../types';
-import '../../styles/room-selector.css';
+import { useNavigate } from 'react-router';
+import { useDocumentTitle } from '../app/useDocumentTitle';
+import { roomsApi } from '../core/api/roomsApi';
+import { useAccount } from '../features/account/accountContext';
+import { CreateRoomForm } from '../features/room/CreateRoomForm';
+import { RoomList } from '../features/room/RoomList';
+import { useRoomActions } from '../features/room/queries';
+import '../styles/room-selector.css';
 
-const { Title, Text } = Typography;
+const { Text } = Typography;
 
-export function RoomSelector() {
-  const { joinRoom } = useRoomStore();
+/** Choosing which board to draw on. */
+export function WhiteboardLobbyPage() {
+  const navigate = useNavigate();
   const { email } = useAccount();
-  const { rooms, loading, error, createRoom, getRoom, refresh } = useRoomList();
+  const { create } = useRoomActions();
   const [joinId, setJoinId] = useState('');
   const [joining, setJoining] = useState(false);
+  useDocumentTitle('Whiteboard');
 
-  const handleJoin = (room: RoomInfo) => joinRoom({ roomId: room.id, roomName: room.name });
+  const open = (id: string) => void navigate(`/room/${id}`);
 
-  const handleJoinById = async () => {
+  const joinById = async () => {
     const id = joinId.trim();
     if (!id) {
       message.warning('Paste a room ID');
@@ -28,8 +31,7 @@ export function RoomSelector() {
     }
     setJoining(true);
     try {
-      const room = await getRoom(id);
-      handleJoin(room);
+      open((await roomsApi.get(id)).id);
     } catch {
       message.error('Room not found or server is unavailable.');
     } finally {
@@ -41,7 +43,7 @@ export function RoomSelector() {
     <div className="rs-shell">
       <div className="rs-inner">
         <header className="rs-heading">
-          <Title level={2} className="rs-title">Whiteboard</Title>
+          <h1 className="page-title">Whiteboard</h1>
           <Text type="secondary">
             Create a room or join an active one to draw together. Signed in as <strong>{email}</strong>.
           </Text>
@@ -51,7 +53,7 @@ export function RoomSelector() {
           <div className="rs-body">
             <section className="rs-section">
               <Text className="rs-section-label">Create a room</Text>
-              <CreateRoomForm createRoom={createRoom} onCreated={handleJoin} />
+              <CreateRoomForm createRoom={create} onCreated={(room) => open(room.id)} />
             </section>
 
             <section className="rs-section">
@@ -63,23 +65,17 @@ export function RoomSelector() {
                   placeholder="Paste room ID…"
                   value={joinId}
                   onChange={(e) => setJoinId(e.target.value)}
-                  onPressEnter={handleJoinById}
+                  onPressEnter={joinById}
                 />
-                <Button onClick={handleJoinById} loading={joining}>
+                <Button onClick={joinById} loading={joining}>
                   Join
                 </Button>
               </Space.Compact>
             </section>
 
-            <Divider plain className="rs-divider">Active rooms</Divider>
+            <Divider plain className="rs-divider">Your rooms</Divider>
 
-            <RoomList
-              rooms={rooms}
-              loading={loading}
-              error={error}
-              onJoin={handleJoin}
-              onRefresh={refresh}
-            />
+            <RoomList onJoin={(room) => open(room.id)} />
           </div>
         </Card>
       </div>
