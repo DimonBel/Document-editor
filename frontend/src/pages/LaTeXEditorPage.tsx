@@ -153,7 +153,7 @@ export function LaTeXEditorPage() {
     });
     view.focus();
     setMobileView('source');
-  }, []);
+  }, [setMobileView]);
 
   const editorBasis = `calc(${(editorRatio * 100).toFixed(2)}% - ${(editorRatio * 202).toFixed(2)}px)`;
 

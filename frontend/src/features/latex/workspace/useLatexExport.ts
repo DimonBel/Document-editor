@@ -105,7 +105,7 @@ export function useLatexExport(source: string, iframeRef: RefObject<HTMLIFrameEl
     } finally {
       exporting.current = false;
     }
-  }, [source]);
+  }, [source, setStatus, setErrorMsg]);
 
   const saveDocx = useCallback(async () => {
     if (exporting.current) return;
@@ -128,7 +128,7 @@ export function useLatexExport(source: string, iframeRef: RefObject<HTMLIFrameEl
     } finally {
       exporting.current = false;
     }
-  }, [source]);
+  }, [source, setStatus, setErrorMsg]);
 
   return { savePdf, savePdfTex, saveDocx };
 }

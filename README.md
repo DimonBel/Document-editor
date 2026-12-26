@@ -214,6 +214,22 @@ MONGO_URL=mongodb://localhost:27017/ed \
 
 ---
 
+## Tests
+
+| What | Command | Needs |
+|---|---|---|
+| Rust unit and HTTP tests | `cargo test --workspace` | nothing |
+| Documents and rooms against real databases | `cargo test -p doc-service -p room-service -- --ignored` | `DATABASE_URL` and `MONGO_URL` of disposable servers |
+| Frontend lint and unit tests | `npm run lint` and `npm test` in `frontend/` | `npm ci` |
+| Two people in two browsers | `npm run e2e` in `frontend/` | the running stack, and Chrome or Edge |
+| The whole API | `sh infra/smoke.sh` | the running stack |
+
+The browser tests use the browser already installed (Edge on Windows, Chrome
+elsewhere; `E2E_BROWSER` overrides) and `E2E_BASE_URL`, which defaults to
+`http://localhost:5173`.
+
+---
+
 ## Crate map
 
 | Crate                     | Purpose                                                 |

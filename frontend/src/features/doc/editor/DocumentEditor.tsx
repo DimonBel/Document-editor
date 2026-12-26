@@ -3,10 +3,12 @@ import { Collaboration } from '@tiptap/extension-collaboration';
 import { CollaborationCaret } from '@tiptap/extension-collaboration-caret';
 import { Placeholder } from '@tiptap/extensions';
 import { EditorContent, useEditor } from '@tiptap/react';
+import { useEffect } from 'react';
 import type { CollabSession } from '../../../core/collab/useCollabSession';
 import { presenceUser } from '../../../core/collab/presence';
 import { DocumentToolbar } from './DocumentToolbar';
 import { CONTENT_FIELD, contentExtensions } from './extensions';
+import { keepTextInEmptyBlocks } from './textInEmptyBlocks';
 import { useLegacyImport } from './useLegacyImport';
 
 type Props = {
@@ -32,6 +34,11 @@ function Editor({ session, email }: Omit<Props, 'synced'>) {
       },
     },
   });
+
+  useEffect(() => {
+    if (!editor) return;
+    return keepTextInEmptyBlocks(session.doc, (name) => editor.schema.nodes[name]?.isTextblock ?? false);
+  }, [editor, session.doc]);
 
   return (
     <>
