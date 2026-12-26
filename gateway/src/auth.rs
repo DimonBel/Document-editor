@@ -12,7 +12,7 @@ use axum::{
 use ed_auth::User;
 use serde::{Deserialize, Serialize};
 
-use crate::error::{AppError, AppResult};
+use crate::error::{self, AppError, AppResult};
 use crate::security::session;
 use crate::state::AppState;
 
@@ -51,22 +51,28 @@ async fn browser_login(
     let identity = state
         .identity_http
         .post(format!("{origin}/internal/users/{operation}"))
-        .bearer_auth(&state.config.internal_service_token_secret)
+        .bearer_auth(&state.config.identity_token_secret)
         .json(body)
         .send()
-        .await?;
+        .await
+        .map_err(error::upstream)?;
     let user: User = match identity.status() {
-        status if status.is_success() => identity.json().await?,
+        status if status.is_success() => identity.json().await.map_err(error::upstream)?,
         StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY => {
             return Err(AppError::Validation("invalid email or password".into()));
         }
         StatusCode::UNAUTHORIZED | StatusCode::NOT_FOUND => {
-            return Err(AppError::Unauthorized("invalid email or password".into()));
+            return Err(AppError::Auth("invalid email or password".into()));
         }
         StatusCode::CONFLICT => {
             return Err(AppError::Conflict("email is already registered".into()));
         }
-        _ => return Err(AppError::Upstream("identity request failed".into())),
+        StatusCode::SERVICE_UNAVAILABLE => {
+            return Err(AppError::Busy(
+                "too many sign-ins at once; try again in a moment".into(),
+            ));
+        }
+        _ => return Err(AppError::Infra("identity request failed".into())),
     };
     session::revoke(state, headers).await?;
     let token = session::issue(state, &user).await?;

@@ -11,6 +11,8 @@ path = "src/main.rs"
 [dependencies]
 ed-observability = { workspace = true }
 ed-auth = { workspace = true }
+ed-errors = { workspace = true, features = ["axum"] }
+ed-service = { workspace = true }
 
 axum = { workspace = true }
 tower = { workspace = true }
@@ -40,5 +42,4 @@ async-trait = { workspace = true }
 deadpool-redis = { workspace = true }
 redis = { workspace = true }
 url = "2.5"
-bytes = "1"
 anyhow = "1"

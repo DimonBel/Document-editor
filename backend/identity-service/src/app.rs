@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use axum::{
     extract::{DefaultBodyLimit, Path, Request, State},
@@ -15,6 +15,20 @@ use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use crate::{credentials, store, store::User};
+
+/// Password checks are deliberately slow and memory hungry.
+const PASSWORD_WORKERS: usize = 2;
+/// How long a sign-in waits for its turn before being told to try again.
+const PASSWORD_WAIT: Duration = Duration::from_secs(5);
+
+/// The credentials callers present.
+#[derive(Clone)]
+pub struct Tokens {
+    /// Held by the gateway: may register and verify accounts.
+    pub gateway: Arc<[u8]>,
+    /// Held by services that share things: may only look accounts up.
+    pub lookup: Arc<[u8]>,
+}
 
 #[derive(Clone)]
 struct AppState {
@@ -52,25 +66,31 @@ impl IntoResponse for ApiError {
     }
 }
 
-pub fn router(pool: PgPool, internal_secret: &str) -> anyhow::Result<Router> {
+pub fn router(pool: PgPool, tokens: Tokens) -> anyhow::Result<Router> {
     let state = AppState {
         pool,
-        password_workers: Arc::new(Semaphore::new(2)),
+        password_workers: Arc::new(Semaphore::new(PASSWORD_WORKERS)),
         dummy_hash: credentials::hash_password("unused dummy password")?.into(),
     };
-    let internal = Router::new()
+    let gateway_only = Router::new()
         .route("/internal/users/register", post(register))
         .route("/internal/users/verify", post(verify))
-        .route("/internal/users/by-email", post(find_user_by_email))
         .route("/internal/users/:id", get(find_user))
         .route_layer(middleware::from_fn_with_state(
-            Arc::<[u8]>::from(internal_secret.as_bytes()),
+            vec![Arc::clone(&tokens.gateway)],
+            authorize,
+        ));
+    let lookup = Router::new()
+        .route("/internal/users/by-email", post(find_user_by_email))
+        .route_layer(middleware::from_fn_with_state(
+            vec![tokens.gateway, tokens.lookup],
             authorize,
         ));
 
     Ok(Router::new()
         .route("/healthz", get(healthz))
-        .merge(internal)
+        .merge(gateway_only)
+        .merge(lookup)
         .layer(DefaultBodyLimit::max(8 * 1024))
         .with_state(state))
 }
@@ -84,7 +104,7 @@ async fn healthz(State(state): State<AppState>) -> (StatusCode, &'static str) {
 }
 
 async fn authorize(
-    State(secret): State<Arc<[u8]>>,
+    State(accepted): State<Vec<Arc<[u8]>>>,
     request: Request,
     next: Next,
 ) -> Result<Response, ApiError> {
@@ -92,7 +112,11 @@ async fn authorize(
         .headers()
         .get(header::AUTHORIZATION)
         .and_then(|header| header.as_bytes().strip_prefix(b"Bearer "))
-        .is_some_and(|token| bool::from(token.ct_eq(&secret)));
+        .is_some_and(|token| {
+            accepted
+                .iter()
+                .any(|expected| bool::from(token.ct_eq(expected)))
+        });
 
     if !authorized {
         return Err(ApiError(
@@ -201,11 +225,14 @@ async fn run_password_task<T: Send + 'static>(
     state: &AppState,
     task: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
 ) -> Result<T, ApiError> {
-    let permit = state
-        .password_workers
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| ApiError(StatusCode::SERVICE_UNAVAILABLE, "identity service is busy"))?;
+    let busy = || ApiError(StatusCode::SERVICE_UNAVAILABLE, "identity service is busy");
+    let permit = tokio::time::timeout(
+        PASSWORD_WAIT,
+        state.password_workers.clone().acquire_owned(),
+    )
+    .await
+    .map_err(|_| busy())?
+    .map_err(ApiError::internal)?;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         task()

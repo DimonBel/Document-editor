@@ -1007,20 +1007,19 @@ dependencies = [
  "axum",
  "chrono",
  "ed-auth",
+ "ed-collab",
  "ed-contracts",
  "ed-domain",
  "ed-errors",
  "ed-messaging-rabbitmq",
  "ed-observability",
- "ed-persistence-mongo",
  "ed-persistence-postgres",
- "futures-util",
- "parking_lot",
+ "ed-service",
  "serde",
  "serde_json",
  "sqlx",
+ "thiserror 1.0.69",
  "tokio",
- "tower",
  "tower-http",
  "tracing",
  "uuid",
@@ -1048,17 +1047,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "ed-cache"
+name = "ed-collab"
 version = "0.1.0"
 dependencies = [
- "async-trait",
- "chrono",
- "deadpool-redis",
- "ed-errors",
- "redis",
- "serde",
- "serde_json",
- "thiserror 1.0.69",
+ "tokio",
  "uuid",
 ]
 
@@ -1155,6 +1147,16 @@ dependencies = [
  "thiserror 1.0.69",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "ed-service"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -1434,11 +1436,12 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
- "bytes",
  "chrono",
  "deadpool-redis",
  "ed-auth",
+ "ed-errors",
  "ed-observability",
+ "ed-service",
  "futures",
  "futures-util",
  "http",
@@ -1927,6 +1930,8 @@ dependencies = [
  "axum",
  "ed-auth",
  "ed-observability",
+ "ed-persistence-postgres",
+ "ed-service",
  "serde",
  "sqlx",
  "subtle",
@@ -2136,23 +2141,13 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
- "chrono",
- "deadpool-redis",
  "ed-auth",
- "ed-cache",
- "ed-contracts",
- "ed-domain",
  "ed-errors",
- "ed-messaging-rabbitmq",
  "ed-observability",
- "ed-persistence-mongo",
- "ed-persistence-postgres",
+ "ed-service",
  "serde",
- "serde_json",
- "sqlx",
  "tempfile",
  "tokio",
- "tower",
  "tower-http",
  "tracing",
  "uuid",
@@ -3157,27 +3152,21 @@ name = "room-service"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "async-trait",
  "axum",
  "bson",
  "chrono",
  "ed-auth",
- "ed-contracts",
+ "ed-collab",
  "ed-domain",
  "ed-errors",
- "ed-messaging-rabbitmq",
  "ed-observability",
  "ed-persistence-mongo",
- "ed-persistence-postgres",
+ "ed-service",
  "futures-util",
- "lapin",
  "mongodb",
- "parking_lot",
  "serde",
  "serde_json",
- "sqlx",
  "tokio",
- "tower",
  "tower-http",
  "tracing",
  "uuid",

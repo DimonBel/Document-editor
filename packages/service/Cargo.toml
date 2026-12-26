@@ -1,0 +1,11 @@
+[package]
+name = "ed-service"
+version.workspace = true
+edition.workspace = true
+description = "What every service binary needs to start and stop."
+
+[dependencies]
+anyhow = { workspace = true }
+axum = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }

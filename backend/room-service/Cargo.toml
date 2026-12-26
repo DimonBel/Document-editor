@@ -2,35 +2,29 @@
 name = "room-service"
 version.workspace = true
 edition.workspace = true
-description = "Whiteboard + WS service. Composes ed-* packages."
+description = "Whiteboard and LaTeX rooms and their collaboration socket."
 
 [[bin]]
 name = "room-service"
 path = "src/main.rs"
 
 [dependencies]
+ed-auth = { workspace = true }
+ed-collab = { workspace = true }
 ed-domain = { workspace = true }
-ed-contracts = { workspace = true }
 ed-errors = { workspace = true, features = ["axum"] }
 ed-observability = { workspace = true }
-ed-auth = { workspace = true }
-ed-persistence-postgres = { workspace = true }
 ed-persistence-mongo = { workspace = true }
-ed-messaging-rabbitmq = { workspace = true }
+ed-service = { workspace = true }
+anyhow = { workspace = true }
 axum = { workspace = true }
-tower = { workspace = true }
-tower-http = { workspace = true }
-tokio = { workspace = true }
+bson = { workspace = true }
+chrono = { workspace = true }
+futures-util = { workspace = true }
+mongodb = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-uuid = { workspace = true }
-chrono = { workspace = true }
+tokio = { workspace = true }
+tower-http = { workspace = true }
 tracing = { workspace = true }
-anyhow = { workspace = true }
-async-trait = { workspace = true }
-bson = { workspace = true }
-mongodb = { workspace = true }
-futures-util = { workspace = true }
-lapin = { workspace = true }
-parking_lot = { workspace = true }
-sqlx = { workspace = true }
+uuid = { workspace = true }

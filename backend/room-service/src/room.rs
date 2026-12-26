@@ -1,7 +1,6 @@
-//! The stored room and who may touch it.
+//! The stored room and the roles in it.
 
-use ed_errors::AppError;
-use ed_persistence_mongo::{AuditFields, CollectionName, MongoRepo};
+use ed_persistence_mongo::{AuditFields, CollectionName};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -61,44 +60,12 @@ pub struct LatexCommit {
     pub annotation_count: i64,
 }
 
-pub fn db_error(error: impl std::fmt::Display) -> AppError {
-    AppError::Internal(format!("mongo: {error}"))
-}
-
 /// Matches the room only while it exists and `user` belongs to it.
 pub fn visible_to(room: Uuid, user: Uuid) -> bson::Document {
     bson::doc! {
         "_id": room.to_string(),
         "audit.is_deleted": { "$ne": true },
         "members.user_id": user.to_string(),
-    }
-}
-
-/// A room the caller may not see is reported as missing, so that its existence
-/// is not disclosed.
-pub async fn require_member(
-    repo: &MongoRepo<RoomDoc>,
-    room: Uuid,
-    user: Uuid,
-) -> Result<(RoomDoc, Role), AppError> {
-    let doc = repo
-        .collection()
-        .find_one(visible_to(room, user))
-        .await
-        .map_err(db_error)?
-        .ok_or(AppError::NotFound)?;
-    let role = doc.role_of(user).ok_or(AppError::NotFound)?;
-    Ok((doc, role))
-}
-
-pub async fn require_owner(
-    repo: &MongoRepo<RoomDoc>,
-    room: Uuid,
-    user: Uuid,
-) -> Result<RoomDoc, AppError> {
-    match require_member(repo, room, user).await? {
-        (doc, Role::Owner) => Ok(doc),
-        _ => Err(AppError::Forbidden("only the owner can do this".into())),
     }
 }
 
