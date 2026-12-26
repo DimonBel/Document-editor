@@ -23,14 +23,14 @@
 }
 .ltx-empty__icon {
   font-size: 26px;
-  color: var(--color-neutral-400);
+  color: var(--color-neutral-500);
   margin-bottom: 2px;
 }
 .ltx-empty p { margin: 0; }
-.ltx-empty__sub {
-  margin-top: 2px !important;
+.ltx-empty p.ltx-empty__sub {
+  margin-top: 2px;
   font-size: 12px;
-  color: var(--color-neutral-400);
+  color: var(--color-neutral-500);
 }
 .ltx-empty kbd {
   padding: 1px 5px;
@@ -62,9 +62,9 @@
   align-items: center;
   gap: 8px;
   padding: 8px 14px;
-  background: #fdf2f0;
-  border-bottom: 1px solid #f0d3cd;
-  color: #b42318;
+  background: var(--color-error-bg);
+  border-bottom: 1px solid var(--color-error-border);
+  color: var(--color-error);
   font-size: 12px;
   font-weight: 600;
   flex-shrink: 0;

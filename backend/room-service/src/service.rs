@@ -1,7 +1,7 @@
 //! The rules of rooms: who may do what.
 
 use ed_auth::{IdentityClient, Revocations, User};
-use ed_domain::{Room, UserId};
+use ed_domain::{validate_name, Room, UserId};
 use ed_errors::{AppError, AppResult};
 use ed_persistence_mongo::AuditFields;
 use uuid::Uuid;
@@ -108,6 +108,17 @@ impl RoomService {
         };
         self.repository.insert(&stored).await.map_err(storage)?;
         Ok(stored)
+    }
+
+    /// Any member may rename a room, as with documents.
+    pub async fn rename(&self, user: Uuid, id: Uuid, name: &str) -> AppResult<(RoomDoc, Role)> {
+        let name = validate_name(name, "name")?;
+        self.get(user, id).await?;
+        self.repository
+            .rename(id, user, &name)
+            .await
+            .map_err(storage)?;
+        self.get(user, id).await
     }
 
     /// The author is not part of the request: it is the signed-in user.

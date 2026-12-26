@@ -1,36 +1,30 @@
-import { List, Badge, Typography, Button, Spin } from 'antd';
+import { List, Typography, Button, Spin } from 'antd';
 import { TeamOutlined, ReloadOutlined } from '@ant-design/icons';
-import { RoomInfo } from '../../types';
+import { ItemMenu } from '../../shared/components/ItemMenu';
+import type { RoomInfo } from '../../types';
+import { useRoomActions, useRooms } from './queries';
 
 const { Text } = Typography;
 
-interface RoomListProps {
-  rooms: RoomInfo[];
-  loading: boolean;
-  error: string | null;
-  onJoin: (room: RoomInfo) => void;
-  onRefresh: () => void;
-}
+/** The rooms this account can open, with what can be done to each. */
+export function RoomList({ onJoin }: { onJoin: (room: RoomInfo) => void }) {
+  const { data: rooms = [], isPending, error, refetch } = useRooms();
+  const { rename, remove } = useRoomActions();
 
-export function RoomList({ rooms, loading, error, onJoin, onRefresh }: RoomListProps) {
-  if (loading) {
+  if (isPending) {
     return (
-      <div style={{ textAlign: 'center', padding: '24px 0' }}>
+      <div className="room-list__status" role="status">
         <Spin />
-        <Text type="secondary" style={{ display: 'block', marginTop: 8 }}>
-          Loading rooms…
-        </Text>
+        <Text type="secondary">Loading rooms…</Text>
       </div>
     );
   }
 
-  if (error) {
+  if (error && rooms.length === 0) {
     return (
-      <div style={{ textAlign: 'center', padding: '16px 0' }}>
-        <Text type="danger" style={{ display: 'block', marginBottom: 8 }}>
-          {error}
-        </Text>
-        <Button size="small" icon={<ReloadOutlined />} onClick={onRefresh}>
+      <div className="room-list__status" role="alert">
+        <Text type="danger">{error.message}</Text>
+        <Button size="small" icon={<ReloadOutlined />} onClick={() => void refetch()}>
           Retry
         </Button>
       </div>
@@ -38,41 +32,33 @@ export function RoomList({ rooms, loading, error, onJoin, onRefresh }: RoomListP
   }
 
   if (!rooms.length) {
-    return (
-      <Text type="secondary" style={{ display: 'block', textAlign: 'center', padding: '16px 0' }}>
-        No active rooms — create one above.
-      </Text>
-    );
+    return <Text type="secondary" className="room-list__status">No rooms yet. Create one first.</Text>;
   }
 
   return (
     <List
       size="small"
       dataSource={rooms}
+      rowKey={(room) => room.id}
       renderItem={(room) => (
         <List.Item
-          key={room.id}
           actions={[
-            <Button
-              type="link"
-              size="small"
-              icon={<TeamOutlined />}
-              onClick={() => onJoin(room)}
-            >
+            <Button key="join" type="link" size="small" icon={<TeamOutlined />}
+              onClick={() => onJoin(room)} aria-label={`Join ${room.name}`}>
               Join
             </Button>,
+            <ItemMenu
+              key="menu"
+              kind="room"
+              name={room.name}
+              onRename={(name) => rename({ id: room.id, name })}
+              onDelete={room.role === 'owner' ? () => remove(room.id) : undefined}
+            />,
           ]}
         >
           <List.Item.Meta
             title={<span style={{ fontWeight: 600 }}>{room.name}</span>}
-            description={
-              <span style={{ fontSize: 11, color: 'var(--color-neutral-400, #a8a096)' }}>
-                {room.id}
-                &nbsp;·&nbsp;
-                <Badge status="processing" />
-                {room.client_count !== undefined ? `${room.client_count} online` : ''}
-              </span>
-            }
+            description={<span className="room-list__id">{room.id}</span>}
           />
         </List.Item>
       )}

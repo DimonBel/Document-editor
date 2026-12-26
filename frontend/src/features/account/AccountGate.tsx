@@ -1,9 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Alert, Button, Card, Form, Input, Spin, Typography } from 'antd';
 import { accountApi, type Account, type Credentials } from '../../core/api/accountApi';
-import { useDocStore } from '../../store/docStore';
-import { useLatexStore } from '../../store/latexStore';
-import { useRoomStore } from '../../store/roomStore';
 import { AccountContext } from './accountContext';
 import '../../styles/account.css';
 
@@ -24,12 +21,7 @@ export function AccountGate({ children }: AccountGateProps) {
     return () => controller.abort();
   }, [sessionCheck]);
 
-  function clearAccount() {
-    useDocStore.getState().leaveDoc();
-    useRoomStore.getState().leaveRoom();
-    useLatexStore.getState().leaveLatexRoom();
-    setAccount(null);
-  }
+  const clearAccount = () => setAccount(null);
 
   useEffect(() => {
     window.addEventListener('editor-session-expired', clearAccount);

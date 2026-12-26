@@ -43,9 +43,16 @@ export function LatexPreviewPanel({ iframeRef, hasCompiled, status, errorMsg }: 
 }
 
 function ErrorPanel({ text }: { text: string }) {
-  const copy = () => { navigator.clipboard.writeText(text); message.success('Copied'); };
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      message.success('Copied');
+    } catch {
+      message.error('Could not copy. Select the message and copy it yourself.');
+    }
+  };
   return (
-    <div className="ltx-error">
+    <div className="ltx-error" role="alert">
       <div className="ltx-error__bar">
         <WarningOutlined /><span>Error</span>
         <Tooltip title="Copy error"><Button size="small" icon={<CopyOutlined />} onClick={copy} aria-label="Copy error" /></Tooltip>

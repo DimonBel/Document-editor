@@ -38,7 +38,7 @@ export function CreateRoomForm({ onCreated, createRoom }: CreateRoomFormProps) {
         prefix={<PlusOutlined />}
         placeholder="New room name…"
         value={name}
-        maxLength={60}
+        maxLength={200}
         onChange={(e) => setName(e.target.value)}
         onPressEnter={submit}
       />

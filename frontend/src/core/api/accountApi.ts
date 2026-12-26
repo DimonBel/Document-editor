@@ -24,6 +24,9 @@ async function authenticate(action: AccountAction, credentials: Credentials): Pr
       throw new Error('Check your email address and password.');
     case 401:
       throw new Error('Email or password is incorrect.');
+    case 403:
+      // The server accepts sign-in from one address only.
+      throw new Error('This address is not allowed to sign in. Open the editor at the address it is set up for, by default http://localhost:5173.');
     case 409:
       throw new Error('An account already exists for this email. Sign in to continue.');
     case 429:

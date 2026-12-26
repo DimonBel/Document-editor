@@ -52,6 +52,22 @@ Content written before this existed is kept: a room's committed LaTeX becomes th
 first update of the room, and a document's saved HTML is imported by the first
 person who opens it.
 
+### Using the editor
+
+- Every screen has its own address, so it can be bookmarked, shared with people
+  who have access, and reached with the browser's back button.
+- The badge in the header says whether your changes are stored: **Saved**,
+  **Saving…**, **Offline, not saved yet** or **Not saved: too large**.
+- Documents and rooms can be renamed by anyone they are shared with and deleted
+  by their owner.
+- Whiteboard: **V** select, **H** pan, **F** draw, **R** rectangle, **E**
+  ellipse, **T** text, **X** eraser. The arrows move the selection (with Shift,
+  further), Delete removes it, and Ctrl or Cmd with the wheel zooms. **Objects**
+  lists the shapes, to work on the board from the keyboard or a screen reader.
+- LaTeX rooms keep named versions: **Save version**, then **History** to read,
+  copy or restore one.
+- The editor follows the system's light or dark setting.
+
 The detailed design lives in **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)**.
 
 ---

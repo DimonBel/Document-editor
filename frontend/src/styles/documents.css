@@ -59,7 +59,7 @@
 }
 
 .doc-picker .doc-library__item--active {
-  background: #e9e4da;
+  background: var(--color-menu-selected);
 }
 
 .doc-picker-drawer .doc-library__controls {
@@ -153,11 +153,6 @@
   flex-shrink: 0;
 }
 
-.doc-header__collaborators {
-  display: flex;
-  align-items: center;
-}
-
 /* ── Formatting toolbar ── */
 .doc-toolbar {
   display: flex;
@@ -171,20 +166,20 @@
   overflow-x: auto;
 }
 
-.doc-toolbar__btn {
-  color: var(--color-neutral-700) !important;
-  width: 30px !important;
-  height: 30px !important;
-  padding: 0 !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  justify-content: center !important;
-  border-radius: var(--radius-md) !important;
+.doc-toolbar .doc-toolbar__btn.ant-btn {
+  color: var(--color-neutral-700);
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-md);
 }
 
-.doc-toolbar__btn:hover {
-  background: var(--color-neutral-100) !important;
-  color: var(--color-neutral-900) !important;
+.doc-toolbar .doc-toolbar__btn.ant-btn:hover {
+  background: var(--color-neutral-100);
+  color: var(--color-neutral-900);
 }
 
 .doc-toolbar__group {
@@ -193,9 +188,9 @@
   gap: 2px;
 }
 
-.doc-toolbar__btn--active {
-  background: var(--color-neutral-100) !important;
-  color: var(--color-brand-600) !important;
+.doc-toolbar .doc-toolbar__btn--active.ant-btn {
+  background: var(--color-neutral-100);
+  color: var(--color-brand-600);
 }
 
 .doc-toolbar__divider {
@@ -221,7 +216,7 @@
   width: 100%;
   max-width: 780px;
   min-height: 100%;
-  background: #ffffff;
+  background: var(--color-paper);
   border: 1px solid var(--color-border);
   border-radius: 4px;
   box-shadow: var(--shadow-xs);
@@ -245,7 +240,7 @@
 
 .doc-editor-content p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);
-  color: var(--color-neutral-400);
+  color: var(--color-neutral-500);
   float: left;
   height: 0;
   pointer-events: none;
@@ -317,8 +312,7 @@
     gap: 6px;
   }
 
-  .doc-breadcrumb li:not(:last-child),
-  .doc-header__collaborators {
+  .doc-breadcrumb li:not(:last-child) {
     display: none;
   }
 

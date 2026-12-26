@@ -13,7 +13,7 @@ use tower_http::trace::TraceLayer;
 use crate::config::Config;
 use crate::handlers::{
     add_member, commit_latex, create_room, delete_room, get_room, list_members, list_rooms,
-    remove_member,
+    remove_member, rename_room,
 };
 use crate::log::RoomLog;
 use crate::repository::RoomRepository;
@@ -47,7 +47,10 @@ pub async fn run() -> anyhow::Result<()> {
     // Every route except the health check needs a gateway token naming the user.
     let protected = Router::new()
         .route("/api/rooms", get(list_rooms).post(create_room))
-        .route("/api/rooms/:id", get(get_room).delete(delete_room))
+        .route(
+            "/api/rooms/:id",
+            get(get_room).put(rename_room).delete(delete_room),
+        )
         .route("/api/rooms/:id/commits", post(commit_latex))
         .route("/api/rooms/:id/members", get(list_members).post(add_member))
         .route("/api/rooms/:id/members/:user_id", delete(remove_member))

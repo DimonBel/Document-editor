@@ -12,6 +12,11 @@ export const roomsApi = {
     method: 'POST',
     body: JSON.stringify({ name }),
   }),
+  rename: (id: string, name: string) => requestJson<RoomInfo>(`${BASE}/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: JSON.stringify({ name }),
+  }),
+  remove: (id: string) => requestJson<void>(`${BASE}/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   commit: (roomId: string, commit: CommitInput) => requestJson<RoomInfo>(`${BASE}/${encodeURIComponent(roomId)}/commits`, {
     method: 'POST',
     body: JSON.stringify(commit),

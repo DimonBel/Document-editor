@@ -150,6 +150,11 @@ async fn update_is_stored_and_passed_to_the_others() {
         next_sync(&mut second).await,
         SyncProtocol::Sync(SyncMessage::Update(update.clone()))
     );
+    // The sender is told once the change is stored.
+    assert_eq!(
+        next_sync(&mut first).await,
+        SyncProtocol::Custom(100, Vec::new())
+    );
     assert_eq!(app.log.updates(), vec![update]);
 }
 

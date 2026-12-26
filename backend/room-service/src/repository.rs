@@ -101,6 +101,17 @@ impl RoomRepository {
         Ok(())
     }
 
+    pub async fn rename(&self, room: Uuid, user: Uuid, name: &str) -> Result<()> {
+        let now = bson::to_bson(&Utc::now())?;
+        self.collection()
+            .update_one(
+                visible_to(room, user),
+                bson::doc! { "$set": { "name": name, "audit.updated_at": now } },
+            )
+            .await?;
+        Ok(())
+    }
+
     pub async fn soft_delete(&self, room: Uuid, user: Uuid) -> Result<()> {
         let now = bson::to_bson(&Utc::now())?;
         self.collection()

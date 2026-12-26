@@ -5,70 +5,57 @@ import {
   CodeOutlined,
   RightOutlined,
 } from '@ant-design/icons';
+import { useNavigate } from 'react-router';
+import { useDocumentTitle } from '../app/useDocumentTitle';
 import { DocLibrary } from '../features/doc/DocLibrary';
 import '../styles/workspace.css';
 
-const { Title, Text } = Typography;
-
-interface WorkspacePageProps {
-  onOpenDocument: (docId: string) => void;
-  onDocuments: () => void;
-  onWhiteboard: () => void;
-  onLatex: () => void;
-}
+const { Text } = Typography;
 
 const TOOLS = [
   {
-    key: 'documents',
+    path: '/documents',
     label: 'Documents',
     description: 'Write and edit text together',
     icon: <FileTextOutlined />,
   },
   {
-    key: 'whiteboard',
+    path: '/whiteboard',
     label: 'Whiteboard',
     description: 'Draw and sketch in real time',
     icon: <FormOutlined />,
   },
   {
-    key: 'latex',
+    path: '/latex',
     label: 'LaTeX Editor',
     description: 'Write, compile, and preview LaTeX',
     icon: <CodeOutlined />,
   },
 ];
 
-export function WorkspacePage({
-  onOpenDocument,
-  onDocuments,
-  onWhiteboard,
-  onLatex,
-}: WorkspacePageProps) {
-  const actions: Record<string, () => void> = {
-    documents: onDocuments,
-    whiteboard: onWhiteboard,
-    latex: onLatex,
-  };
+export function WorkspacePage() {
+  const navigate = useNavigate();
+  useDocumentTitle('Workspace');
 
   return (
     <div className="workspace-page">
       <div className="workspace-page__inner">
         <header className="workspace-page__heading">
-          <Title level={2} className="workspace-page__title">Workspace</Title>
+          <h1 className="page-title">Workspace</h1>
           <Text type="secondary">Pick a tool or open a recent document.</Text>
         </header>
 
         <section aria-labelledby="workspace-tools-heading">
-          <Title level={4} id="workspace-tools-heading" className="workspace-page__section-title">
+          <h2 id="workspace-tools-heading" className="workspace-page__section-title">
             Tools
-          </Title>
+          </h2>
           <div className="workspace-tools">
             {TOOLS.map((tool) => (
               <button
-                key={tool.key}
+                key={tool.path}
                 type="button"
                 className="workspace-tools__item"
-                onClick={actions[tool.key]}
+                onClick={() => void navigate(tool.path)}
               >
                 <span className="workspace-tools__icon" aria-hidden>{tool.icon}</span>
                 <span className="workspace-tools__text">
@@ -82,10 +69,10 @@ export function WorkspacePage({
         </section>
 
         <section aria-labelledby="workspace-documents-heading">
-          <Title level={4} id="workspace-documents-heading" className="workspace-page__section-title">
+          <h2 id="workspace-documents-heading" className="workspace-page__section-title">
             Documents
-          </Title>
-          <DocLibrary onSelect={(doc) => onOpenDocument(doc.id)} />
+          </h2>
+          <DocLibrary onSelect={(doc) => void navigate(`/doc/${doc.id}`)} />
         </section>
       </div>
     </div>

@@ -58,6 +58,14 @@ pub(crate) fn sync_step_2(
     Ok(Message::Sync(SyncMessage::SyncStep2(difference)).encode_v1())
 }
 
+/// The type of the server's "your change is stored" message. Every update or
+/// sync reply from a client is answered with one, in order.
+const SAVED: u8 = 100;
+
+pub(crate) fn saved_message() -> Vec<u8> {
+    Message::Custom(SAVED, Vec::new()).encode_v1()
+}
+
 pub(crate) fn update_message(update: Vec<u8>) -> Vec<u8> {
     Message::Sync(SyncMessage::Update(update)).encode_v1()
 }

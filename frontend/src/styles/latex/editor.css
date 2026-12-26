@@ -25,33 +25,11 @@
 .ltx-editor-body--cm .cm-editor {
   flex: 1;
   height: 100%;
-  background: var(--color-surface) !important;
-  color: var(--color-neutral-900);
 }
 
 .ltx-editor-body--cm .cm-editor.cm-focused {
   outline: none;
-  box-shadow: inset 0 0 0 2px rgba(47, 93, 74, 0.22);
-}
-
-.ltx-editor-body--cm .cm-scroller {
-  font-family: var(--font-mono) !important;
-  color: var(--color-neutral-900);
-}
-
-.ltx-editor-body--cm .cm-gutters {
-  background: var(--color-neutral-50) !important;
-  border-right: 1px solid var(--color-border) !important;
-  color: var(--color-neutral-400) !important;
-}
-
-.ltx-editor-body--cm .cm-activeLine,
-.ltx-editor-body--cm .cm-activeLineGutter {
-  background: rgba(47, 93, 74, 0.05) !important;
-}
-
-.ltx-editor-body--cm .cm-content {
-  caret-color: var(--color-brand-600);
+  box-shadow: inset 0 0 0 2px var(--color-brand-500);
 }
 
 /* ── Outline panel ─────────────────────────────────────────────────────── */
@@ -77,10 +55,10 @@
   padding: 16px 12px;
 }
 
-.ltx-outline__item {
-  display: flex !important;
-  padding: 0 !important;
-  border: none !important;
+.ltx-outline .ant-list-item.ltx-outline__item {
+  display: flex;
+  padding: 0;
+  border: none;
   border-radius: var(--radius-sm);
   white-space: nowrap;
   overflow: hidden;
@@ -130,7 +108,7 @@
 .ltx-outline__line {
   margin-left: 8px;
   font-size: 11px;
-  color: var(--color-neutral-400);
+  color: var(--color-neutral-500);
   font-family: var(--font-mono);
 }
 
@@ -165,4 +143,18 @@
 
 .ltx-source-loading {
   margin: auto;
+}
+
+/* ── Version history ── */
+.ltx-version-source {
+  max-height: 55vh;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
