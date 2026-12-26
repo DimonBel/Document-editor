@@ -28,7 +28,6 @@ export function AccountGate({ children }: AccountGateProps) {
     useDocStore.getState().leaveDoc();
     useRoomStore.getState().leaveRoom();
     useLatexStore.getState().leaveLatexRoom();
-    useLatexStore.setState({ commits: [] });
     setAccount(null);
   }
 

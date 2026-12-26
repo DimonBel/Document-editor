@@ -1,73 +1,61 @@
-import { useRef } from 'react';
-import { Button, Tooltip } from 'antd';
-import {
-  BoldOutlined, ItalicOutlined, UnderlineOutlined,
-  AlignLeftOutlined, AlignCenterOutlined, AlignRightOutlined,
-} from '@ant-design/icons';
-import { useDocumentSession } from './useDocumentSession';
+import { Spin } from 'antd';
+import { Collaboration } from '@tiptap/extension-collaboration';
+import { CollaborationCaret } from '@tiptap/extension-collaboration-caret';
+import { Placeholder } from '@tiptap/extensions';
+import { EditorContent, useEditor } from '@tiptap/react';
+import type { CollabSession } from '../../../core/collab/useCollabSession';
+import { presenceUser } from '../../../core/collab/presence';
+import { DocumentToolbar } from './DocumentToolbar';
+import { CONTENT_FIELD, contentExtensions } from './extensions';
+import { useLegacyImport } from './useLegacyImport';
 
-export function DocumentEditor() {
-  const editorRef = useRef<HTMLDivElement>(null);
-  const { handleInput } = useDocumentSession(editorRef);
-  const execCommand = (command: string, value?: string) => {
-    document.execCommand(command, false, value);
-    editorRef.current?.focus();
-    handleInput();
-  };
+type Props = {
+  session: CollabSession;
+  synced: boolean;
+  email: string;
+};
 
-  const formatButtons = [
-    { title: 'Bold (Ctrl+B)', label: 'Bold', icon: <BoldOutlined />, command: 'bold' },
-    { title: 'Italic (Ctrl+I)', label: 'Italic', icon: <ItalicOutlined />, command: 'italic' },
-    { title: 'Underline (Ctrl+U)', label: 'Underline', icon: <UnderlineOutlined />, command: 'underline' },
-  ];
-  const alignButtons = [
-    { title: 'Align left', label: 'Align left', icon: <AlignLeftOutlined />, command: 'justifyLeft' },
-    { title: 'Align center', label: 'Align center', icon: <AlignCenterOutlined />, command: 'justifyCenter' },
-    { title: 'Align right', label: 'Align right', icon: <AlignRightOutlined />, command: 'justifyRight' },
-  ];
+function Editor({ session, email }: Omit<Props, 'synced'>) {
+  const editor = useEditor({
+    extensions: [
+      ...contentExtensions,
+      Placeholder.configure({ placeholder: 'Start typing your document...' }),
+      Collaboration.configure({ document: session.doc, field: CONTENT_FIELD }),
+      CollaborationCaret.configure({ provider: session.provider, user: presenceUser(email) }),
+    ],
+    editorProps: {
+      attributes: {
+        class: 'doc-editor-content',
+        role: 'textbox',
+        'aria-multiline': 'true',
+        'aria-label': 'Document text',
+      },
+    },
+  });
 
   return (
     <>
-    <div className="doc-toolbar" role="toolbar" aria-label="Text formatting">
-      {formatButtons.map((action) => (
-        <Tooltip key={action.command} title={action.title}>
-          <Button
-            type="text"
-            size="small"
-            className="doc-toolbar__btn"
-            icon={action.icon}
-            aria-label={action.label}
-            onClick={() => execCommand(action.command)}
-          />
-        </Tooltip>
-      ))}
-      <div className="doc-toolbar__divider" aria-hidden />
-      {alignButtons.map((action) => (
-        <Tooltip key={action.command} title={action.title}>
-          <Button
-            type="text"
-            size="small"
-            className="doc-toolbar__btn"
-            icon={action.icon}
-            aria-label={action.label}
-            onClick={() => execCommand(action.command)}
-          />
-        </Tooltip>
-      ))}
-    </div>
-
-    <div className="doc-editor-container">
-      <div className="doc-editor-paper">
-        <div
-          ref={editorRef}
-          className="doc-editor-content"
-          contentEditable
-          suppressContentEditableWarning
-          onInput={handleInput}
-          data-placeholder="Start typing your document..."
-        />
+      <DocumentToolbar editor={editor} />
+      <div className="doc-editor-container">
+        <div className="doc-editor-paper">
+          <EditorContent editor={editor} />
+        </div>
       </div>
-    </div>
     </>
+  );
+}
+
+/** Mounted once per document: give it `key={session.id}`. */
+export function DocumentEditor({ session, synced, email }: Props) {
+  const ready = useLegacyImport(session, synced);
+  if (!ready) return <DocumentLoading />;
+  return <Editor session={session} email={email} />;
+}
+
+export function DocumentLoading() {
+  return (
+    <div className="doc-editor-container" role="status" aria-label="Loading document">
+      <Spin />
+    </div>
   );
 }

@@ -130,6 +130,20 @@ pub async fn delete_document(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Debug, Serialize)]
+pub struct LegacyContentOut {
+    pub content: Option<String>,
+}
+
+pub async fn legacy_content(
+    State(app): State<AppState>,
+    Extension(user): Extension<User>,
+    Path(id): Path<Uuid>,
+) -> AppResult<Json<LegacyContentOut>> {
+    let content = app.documents.legacy_content(user.id, id).await?;
+    Ok(Json(LegacyContentOut { content }))
+}
+
 pub async fn list_members(
     State(app): State<AppState>,
     Extension(user): Extension<User>,

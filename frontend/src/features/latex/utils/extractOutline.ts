@@ -17,7 +17,7 @@ export interface OutlineEntry {
  * fine for the editor surface — the document stays single-file.
  */
 export function extractOutline(source: string): OutlineEntry[] {
-  const re = /^\s*\\(chapter|section|subsection|subsubsection)\*?\s*\{((?:[^{}]|\{[^{}]*\})*)\}\s*$/;
+  const re = /^\s*\\(chapter|section|subsection|subsubsection)\*?\s*\{((?:[^{}]|\{[^{}]*\})*)\}/;
   const out: OutlineEntry[] = [];
   const lines = source.split('\n');
   for (let i = 0; i < lines.length; i++) {

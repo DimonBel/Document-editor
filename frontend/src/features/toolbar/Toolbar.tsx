@@ -1,11 +1,14 @@
 import React, { useEffect } from 'react';
-import { Tooltip, Slider, ColorPicker, Divider, Button } from 'antd';
+import { Tooltip, Slider, ColorPicker, Divider, Button, Popconfirm } from 'antd';
 import {
   EditOutlined,
   BorderOutlined,
   RadiusUprightOutlined,
   FontSizeOutlined,
   ClearOutlined,
+  DeleteOutlined,
+  UndoOutlined,
+  RedoOutlined,
 } from '@ant-design/icons';
 import { useCanvasStore } from '../../store/canvasStore';
 import { KEYBOARD_MAP } from '../canvas/tools/registry';
@@ -20,7 +23,16 @@ const TOOLS: { key: ToolType; label: string; shortcut: string; icon: React.React
   { key: 'eraser', label: 'Eraser', shortcut: 'X', icon: <ClearOutlined /> },
 ];
 
-export function Toolbar() {
+interface ToolbarProps {
+  canUndo: boolean;
+  canRedo: boolean;
+  canClear: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
+  onClear: () => void;
+}
+
+export function Toolbar({ canUndo, canRedo, canClear, onUndo, onRedo, onClear }: ToolbarProps) {
   const {
     activeTool, setActiveTool,
     strokeColor, setStrokeColor,
@@ -33,12 +45,21 @@ export function Toolbar() {
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       if (e.target instanceof Element && e.target.closest('input, textarea, [contenteditable]')) return;
+      const key = e.key.toLowerCase();
+      if (e.ctrlKey || e.metaKey) {
+        if (key === 'z' && !e.shiftKey) onUndo();
+        else if (key === 'y' || (key === 'z' && e.shiftKey)) onRedo();
+        else return;
+        e.preventDefault();
+        return;
+      }
+      if (e.altKey) return;
       const tool = KEYBOARD_MAP[e.key.toLowerCase()];
       if (tool) setActiveTool(tool);
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [setActiveTool]);
+  }, [setActiveTool, onUndo, onRedo]);
 
   return (
     <div className="toolbar" role="toolbar" aria-label="Drawing tools">
@@ -54,6 +75,23 @@ export function Toolbar() {
             />
           </Tooltip>
         ))}
+      </div>
+
+      <Divider type="vertical" className="toolbar__divider" />
+
+      <div className="toolbar__group">
+        <Tooltip title="Undo (Ctrl+Z)" placement="bottom">
+          <Button className="toolbar__btn" icon={<UndoOutlined />} aria-label="Undo"
+            disabled={!canUndo} onClick={onUndo} />
+        </Tooltip>
+        <Tooltip title="Redo (Ctrl+Y)" placement="bottom">
+          <Button className="toolbar__btn" icon={<RedoOutlined />} aria-label="Redo"
+            disabled={!canRedo} onClick={onRedo} />
+        </Tooltip>
+        <Popconfirm title="Clear the whole board?" description="Everyone in the room will see it. You can undo."
+          okText="Clear" onConfirm={onClear} disabled={!canClear}>
+          <Button className="toolbar__btn" icon={<DeleteOutlined />} aria-label="Clear board" disabled={!canClear} />
+        </Popconfirm>
       </div>
 
       <Divider type="vertical" className="toolbar__divider" />

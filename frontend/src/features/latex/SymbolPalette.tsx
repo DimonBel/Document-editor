@@ -1,5 +1,5 @@
 import { Popover, Tabs, Tooltip } from 'antd';
-import { SYMBOL_CATEGORIES, symbolInsert } from './symbols';
+import { SYMBOL_CATEGORIES } from './symbols';
 
 interface Props {
   /** Called with the LaTeX command to insert (without the leading `\`). */
@@ -24,7 +24,7 @@ export function SymbolPalette({ onInsert, children }: Props) {
             <button
               className="ltx-symbol-btn"
               type="button"
-              onClick={() => onInsert(symbolInsert(sym.cmd).slice(1))}
+              onClick={() => onInsert(sym.cmd)}
             >
               {sym.glyph}
             </button>

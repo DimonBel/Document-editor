@@ -7,7 +7,7 @@ use axum::{
     Router,
 };
 use ed_auth::{IdentityClient, ServiceAuth};
-use ed_collab::Hub;
+use ed_collab::{Frame, Hub};
 use ed_messaging_rabbitmq::{IEventBus, OutboxRelayService, RabbitEventBus, Topology};
 use ed_persistence_postgres::EfOutboxStore;
 use sqlx::PgPool;
@@ -17,16 +17,18 @@ use tower_http::trace::TraceLayer;
 
 use crate::config::Config;
 use crate::handlers::{
-    add_member, create_document, delete_document, get_document, list_documents, list_members,
-    remove_member, update_document,
+    add_member, create_document, delete_document, get_document, legacy_content, list_documents,
+    list_members, remove_member, update_document,
 };
+use crate::log::DocumentLog;
 use crate::service::DocumentService;
 use crate::ws::ws_handler;
 
 #[derive(Clone)]
 pub struct AppState {
     pub documents: DocumentService,
-    pub hub: Hub<Arc<str>>,
+    pub hub: Hub<Frame>,
+    pub log: DocumentLog,
     pool: PgPool,
     event_bus: Arc<dyn IEventBus>,
 }
@@ -46,6 +48,7 @@ pub async fn run() -> anyhow::Result<()> {
     let app = AppState {
         documents: DocumentService::new(pool.clone(), identity),
         hub: Hub::default(),
+        log: DocumentLog::new(pool.clone()),
         pool,
         event_bus,
     };
@@ -59,6 +62,7 @@ pub async fn run() -> anyhow::Result<()> {
                 .put(update_document)
                 .delete(delete_document),
         )
+        .route("/api/documents/:id/legacy-content", get(legacy_content))
         .route(
             "/api/documents/:id/members",
             get(list_members).post(add_member),

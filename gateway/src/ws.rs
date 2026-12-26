@@ -116,7 +116,14 @@ async fn run_proxy(
     let (mut client_tx, mut client_rx) = client.split();
 
     let client_to_upstream = async {
-        while let Some(Ok(msg)) = client_rx.next().await {
+        while let Some(received) = client_rx.next().await {
+            let msg = match received {
+                Ok(msg) => msg,
+                Err(error) => {
+                    tracing::warn!(%error, "reading from the browser failed");
+                    break;
+                }
+            };
             let translated = match msg {
                 Message::Text(t) => TMessage::Text(t),
                 Message::Binary(b) => TMessage::Binary(b),
@@ -149,7 +156,8 @@ async fn run_proxy(
                 Message::Ping(p) => TMessage::Ping(p),
                 Message::Pong(p) => TMessage::Pong(p),
             };
-            if upstream_tx.send(translated).await.is_err() {
+            if let Err(error) = upstream_tx.send(translated).await {
+                tracing::warn!(%error, "writing to the service failed");
                 break;
             }
         }
