@@ -21,8 +21,10 @@ export function useDrawing(
   const [liveElement, setLiveElement] = useState<DrawElement | null>(null);
   const { activeTool, strokeColor, fillColor, strokeWidth } = useCanvasStore();
 
-  const getPointerPos = (): Point =>
-    stageRef.current?.getRelativePointerPosition() ?? { x: 0, y: 0 };
+  const getPointerPos = useCallback(
+    (): Point => stageRef.current?.getRelativePointerPosition() ?? { x: 0, y: 0 },
+    [stageRef],
+  );
 
   const onPointerDown = useCallback(() => {
     const pos = getPointerPos();
@@ -31,7 +33,7 @@ export function useDrawing(
     const draft = tool.onStart({ pos, strokeColor, fillColor, strokeWidth });
     draftRef.current = draft;
     if (draft) setLiveElement({ ...draft, id: '__live__' } as DrawElement);
-  }, [activeTool, strokeColor, fillColor, strokeWidth]);
+  }, [activeTool, strokeColor, fillColor, strokeWidth, getPointerPos]);
 
   const onPointerMove = useCallback(() => {
     const pos = getPointerPos();
@@ -45,7 +47,7 @@ export function useDrawing(
       setLiveElement({ ...updated, id: '__live__' } as DrawElement);
       sendDraft(updated);
     }
-  }, [activeTool, sendCursor, sendDraft]);
+  }, [activeTool, sendCursor, sendDraft, getPointerPos]);
 
   const onPointerUp = useCallback(() => {
     if (!draftRef.current) return;

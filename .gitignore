@@ -25,3 +25,7 @@ Thumbs.db
 /frontend/dist/
 /frontend/public/preview/vendor/
 frontend/public/preview/latex-preview.html
+
+# Browser test output
+/frontend/test-results/
+/frontend/playwright-report/

@@ -70,7 +70,7 @@ pub fn router(pool: PgPool, tokens: Tokens) -> anyhow::Result<Router> {
     let state = AppState {
         pool,
         password_workers: Arc::new(Semaphore::new(PASSWORD_WORKERS)),
-        dummy_hash: credentials::hash_password("unused dummy password")?.into(),
+        dummy_hash: credentials::hash_password(&Uuid::new_v4().to_string())?.into(),
     };
     let gateway_only = Router::new()
         .route("/internal/users/register", post(register))
