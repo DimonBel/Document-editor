@@ -3,7 +3,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use ed_contracts::{EventMessage, IEventMessage};
 use serde::{Deserialize, Serialize};
-use sqlx::{FromRow, PgPool, Postgres, Transaction};
+use sqlx::{FromRow, PgExecutor, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 /// Outbox row lifecycle states.
@@ -65,6 +65,29 @@ pub trait OutboxStore: Send + Sync {
     async fn purge_finished(&self) -> Result<u64, PgError>;
 }
 
+/// Records an event. Pass the transaction of the change it describes, so that
+/// one is never saved without the other.
+pub async fn append(executor: impl PgExecutor<'_>, m: &OutboxMessage) -> Result<(), PgError> {
+    sqlx::query(
+        "INSERT INTO outbox_messages (id, occurred_at, topic, aggregate_type, aggregate_id,
+                                      correlation_id, payload, status, attempt_count, next_attempt_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+    )
+    .bind(m.id)
+    .bind(m.occurred_at)
+    .bind(&m.topic)
+    .bind(&m.aggregate_type)
+    .bind(&m.aggregate_id)
+    .bind(&m.correlation_id)
+    .bind(&m.payload)
+    .bind(m.status)
+    .bind(m.attempt_count)
+    .bind(m.next_attempt_at)
+    .execute(executor)
+    .await?;
+    Ok(())
+}
+
 pub struct EfOutboxStore {
     pub pool: PgPool,
 }
@@ -72,18 +95,7 @@ pub struct EfOutboxStore {
 #[async_trait]
 impl OutboxStore for EfOutboxStore {
     async fn append(&self, m: &OutboxMessage) -> Result<(), PgError> {
-        sqlx::query(
-            "INSERT INTO outbox_messages (id, occurred_at, topic, aggregate_type, aggregate_id,
-                                          correlation_id, payload, status, attempt_count, next_attempt_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"
-        )
-        .bind(m.id).bind(m.occurred_at)
-        .bind(&m.topic).bind(&m.aggregate_type).bind(&m.aggregate_id)
-        .bind(&m.correlation_id).bind(&m.payload)
-        .bind(m.status).bind(m.attempt_count)
-        .bind(m.next_attempt_at)
-        .execute(&self.pool).await?;
-        Ok(())
+        append(&self.pool, m).await
     }
 
     async fn claim_pending(

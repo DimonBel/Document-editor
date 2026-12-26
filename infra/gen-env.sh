@@ -1,13 +1,9 @@
 #!/bin/sh
 # Writes infra/.env with random secrets for the local stack.
-# It never overwrites an existing file.
+# Values that are already there are never changed; missing ones are added.
 set -eu
 
 file="$(cd "$(dirname "$0")" && pwd)/.env"
-if [ -e "$file" ]; then
-    echo "$file already exists; leaving it unchanged"
-    exit 0
-fi
 
 secret() {
     od -An -N32 -tx1 /dev/urandom | tr -d ' \n'
@@ -24,12 +20,31 @@ database_password() {
     fi
 }
 
+# add NAME GENERATOR [ARG] -- appends NAME unless the file already sets it.
+add() {
+    name="$1"
+    shift
+    if ! grep -q "^$name=" "$file"; then
+        value="$("$@")"
+        printf '%s=%s\n' "$name" "$value" >>"$file"
+        echo "added $name"
+    fi
+}
+
 umask 077
-cat >"$file" <<VALUES
-INTERNAL_SERVICE_TOKEN_SECRET=$(secret)
-POSTGRES_PASSWORD=$(database_password ed_pg)
-MONGO_PASSWORD=$(database_password ed_mongo)
-REDIS_PASSWORD=$(secret)
-RABBITMQ_PASSWORD=$(secret)
-VALUES
-echo "wrote $file"
+touch "$file"
+# Appending must start on a new line.
+if [ -s "$file" ] && [ -n "$(tail -c 1 "$file")" ]; then
+    echo >>"$file"
+fi
+
+add IDENTITY_TOKEN_SECRET secret
+add IDENTITY_LOOKUP_TOKEN secret
+add DOC_TOKEN_SECRET secret
+add ROOM_TOKEN_SECRET secret
+add LATEX_TOKEN_SECRET secret
+add POSTGRES_PASSWORD database_password ed_pg
+add MONGO_PASSWORD database_password ed_mongo
+add REDIS_PASSWORD secret
+add RABBITMQ_PASSWORD secret
+echo "$file is complete"

@@ -2,51 +2,29 @@ mod app;
 mod credentials;
 mod store;
 
-use std::env;
-
-use anyhow::Context;
-use sqlx::{postgres::PgPoolOptions, Connection, PgConnection};
-
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     ed_observability::init_tracing("identity-service", true);
 
-    let database_url = env::var("DATABASE_URL").context("DATABASE_URL is required")?;
-    let internal_secret = ed_auth::secret_from_env()?;
-    anyhow::ensure!(
-        internal_secret.bytes().all(|byte| byte.is_ascii_graphic()),
-        "INTERNAL_SERVICE_TOKEN_SECRET must contain only visible ASCII characters"
-    );
+    let database_url = ed_service::required_env("DATABASE_URL")?;
+    let tokens = app::Tokens {
+        gateway: header_secret("IDENTITY_TOKEN_SECRET")?,
+        lookup: header_secret("IDENTITY_LOOKUP_TOKEN")?,
+    };
 
-    let host = env::var("HOST").unwrap_or_else(|_| "0.0.0.0".into());
-    let port = env::var("PORT")
-        .unwrap_or_else(|_| "8080".into())
-        .parse::<u16>()
-        .context("invalid PORT")?;
-
-    let mut bootstrap = PgConnection::connect(&database_url).await?;
-    sqlx::query("CREATE SCHEMA IF NOT EXISTS identity")
-        .execute(&mut bootstrap)
-        .await?;
-    bootstrap.close().await?;
-
-    let pool = PgPoolOptions::new()
-        .max_connections(8)
-        .after_connect(|connection, _| {
-            Box::pin(async move {
-                sqlx::query("SET search_path TO identity")
-                    .execute(connection)
-                    .await?;
-                Ok(())
-            })
-        })
-        .connect(&database_url)
-        .await?;
+    let pool = ed_persistence_postgres::connect_in_schema(&database_url, "identity").await?;
     sqlx::migrate!("./migrations").run(&pool).await?;
 
-    let router = app::router(pool, &internal_secret)?;
-    let listener = tokio::net::TcpListener::bind((host.as_str(), port)).await?;
-    tracing::info!(address = %listener.local_addr()?, "identity-service listening");
-    axum::serve(listener, router).await?;
-    Ok(())
+    let router = app::router(pool, tokens)?;
+    ed_service::serve(router, ed_service::bind_address()?).await
+}
+
+/// A secret that is sent as is in a header.
+fn header_secret(name: &'static str) -> anyhow::Result<std::sync::Arc<[u8]>> {
+    let secret = ed_auth::secret_from_env(name)?;
+    anyhow::ensure!(
+        secret.bytes().all(|byte| byte.is_ascii_graphic()),
+        "{name} must contain only visible ASCII characters"
+    );
+    Ok(secret.into_bytes().into())
 }

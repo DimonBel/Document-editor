@@ -1,12 +1,8 @@
 # Writes infra/.env with random secrets for the local stack.
-# It never overwrites an existing file.
+# Values that are already there are never changed; missing ones are added.
 $ErrorActionPreference = 'Stop'
 
 $file = Join-Path $PSScriptRoot '.env'
-if (Test-Path $file) {
-    Write-Host "$file already exists; leaving it unchanged"
-    return
-}
 
 function New-Secret {
     $bytes = New-Object byte[] 32
@@ -26,12 +22,26 @@ function Get-DatabasePassword($volume) {
     New-Secret
 }
 
-$lines = @(
-    "INTERNAL_SERVICE_TOKEN_SECRET=$(New-Secret)"
-    "POSTGRES_PASSWORD=$(Get-DatabasePassword 'ed_pg')"
-    "MONGO_PASSWORD=$(Get-DatabasePassword 'ed_mongo')"
-    "REDIS_PASSWORD=$(New-Secret)"
-    "RABBITMQ_PASSWORD=$(New-Secret)"
-)
+$lines = New-Object System.Collections.Generic.List[string]
+if (Test-Path $file) { $lines.AddRange([IO.File]::ReadAllLines($file)) }
+
+# Appends $name unless the file already sets it.
+function Add-Value($name, $generate) {
+    if (-not ($lines | Where-Object { $_.StartsWith("$name=") })) {
+        $lines.Add("$name=$(& $generate)")
+        Write-Host "added $name"
+    }
+}
+
+Add-Value 'IDENTITY_TOKEN_SECRET' { New-Secret }
+Add-Value 'IDENTITY_LOOKUP_TOKEN' { New-Secret }
+Add-Value 'DOC_TOKEN_SECRET' { New-Secret }
+Add-Value 'ROOM_TOKEN_SECRET' { New-Secret }
+Add-Value 'LATEX_TOKEN_SECRET' { New-Secret }
+Add-Value 'POSTGRES_PASSWORD' { Get-DatabasePassword 'ed_pg' }
+Add-Value 'MONGO_PASSWORD' { Get-DatabasePassword 'ed_mongo' }
+Add-Value 'REDIS_PASSWORD' { New-Secret }
+Add-Value 'RABBITMQ_PASSWORD' { New-Secret }
+
 [IO.File]::WriteAllLines($file, $lines)
-Write-Host "wrote $file"
+Write-Host "$file is complete"

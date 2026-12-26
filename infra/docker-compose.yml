@@ -132,16 +132,13 @@ services:
       HOST: 0.0.0.0
       PORT: 8080
       SERVICE_NAME: room-service
-      INTERNAL_SERVICE_TOKEN_SECRET: &internal-service-token-secret ${INTERNAL_SERVICE_TOKEN_SECRET:?run infra/gen-env first}
+      SERVICE_TOKEN_SECRET: ${ROOM_TOKEN_SECRET:?run infra/gen-env first}
+      IDENTITY_LOOKUP_TOKEN: &identity-lookup-token ${IDENTITY_LOOKUP_TOKEN:?run infra/gen-env first}
       IDENTITY_SERVICE_URL: http://identity-service:8080
-      DATABASE_URL: postgres://${POSTGRES_USERNAME:-ed}:${POSTGRES_PASSWORD}@postgres:5432/ed
       MONGO_URL: mongodb://${MONGO_USERNAME:-ed}:${MONGO_PASSWORD}@mongo:27017/ed?authSource=admin
-      RABBITMQ_URL: amqp://ed:${RABBITMQ_PASSWORD}@rabbit:5672/%2f
       RUST_LOG: info,room_service=debug,tower_http=info
     depends_on:
-      postgres: { condition: service_healthy }
       mongo: { condition: service_healthy }
-      rabbit: { condition: service_healthy }
       identity-service: { condition: service_healthy }
     read_only: true
     tmpfs:
@@ -169,7 +166,8 @@ services:
       HOST: 0.0.0.0
       PORT: 8080
       SERVICE_NAME: doc-service
-      INTERNAL_SERVICE_TOKEN_SECRET: *internal-service-token-secret
+      SERVICE_TOKEN_SECRET: ${DOC_TOKEN_SECRET:?run infra/gen-env first}
+      IDENTITY_LOOKUP_TOKEN: *identity-lookup-token
       IDENTITY_SERVICE_URL: http://identity-service:8080
       DATABASE_URL: postgres://${POSTGRES_USERNAME:-ed}:${POSTGRES_PASSWORD}@postgres:5432/ed
       RABBITMQ_URL: amqp://ed:${RABBITMQ_PASSWORD}@rabbit:5672/%2f
@@ -204,17 +202,8 @@ services:
       HOST: 0.0.0.0
       PORT: 8080
       SERVICE_NAME: latex-service
-      INTERNAL_SERVICE_TOKEN_SECRET: *internal-service-token-secret
-      DATABASE_URL: postgres://${POSTGRES_USERNAME:-ed}:${POSTGRES_PASSWORD}@postgres:5432/ed
-      REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
-      RABBITMQ_URL: amqp://ed:${RABBITMQ_PASSWORD}@rabbit:5672/%2f
-      LATEX_ARTEFACTS_DIR: /var/lib/latex
+      SERVICE_TOKEN_SECRET: ${LATEX_TOKEN_SECRET:?run infra/gen-env first}
       RUST_LOG: info,latex_service=debug,tower_http=info
-    volumes: ["latex_artefacts:/var/lib/latex"]
-    depends_on:
-      postgres: { condition: service_healthy }
-      redis: { condition: service_healthy }
-      rabbit: { condition: service_healthy }
     read_only: true
     tmpfs:
       - /tmp
@@ -242,7 +231,8 @@ services:
     restart: unless-stopped
     environment:
       DATABASE_URL: postgres://${POSTGRES_USERNAME:-ed}:${POSTGRES_PASSWORD}@postgres:5432/ed
-      INTERNAL_SERVICE_TOKEN_SECRET: *internal-service-token-secret
+      IDENTITY_TOKEN_SECRET: &identity-token-secret ${IDENTITY_TOKEN_SECRET:?run infra/gen-env first}
+      IDENTITY_LOOKUP_TOKEN: *identity-lookup-token
       RUST_LOG: info,identity_service=debug
     depends_on:
       postgres: { condition: service_healthy }
@@ -274,7 +264,11 @@ services:
       SERVICE_NAME: gateway
       EDITOR_ORIGIN: ${EDITOR_ORIGIN:-http://localhost:5173}
       IDENTITY_SERVICE_URL: http://identity-service:8080
-      INTERNAL_SERVICE_TOKEN_SECRET: *internal-service-token-secret
+      IDENTITY_TOKEN_SECRET: *identity-token-secret
+      # One signing secret per service, so a token for one is no use at another.
+      DOC_TOKEN_SECRET: ${DOC_TOKEN_SECRET}
+      ROOM_TOKEN_SECRET: ${ROOM_TOKEN_SECRET}
+      LATEX_TOKEN_SECRET: ${LATEX_TOKEN_SECRET}
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379
       # The frontend's nginx overwrites X-Forwarded-For.
       GATEWAY_TRUST_PROXY: "true"
@@ -325,7 +319,6 @@ volumes:
   pg: {}
   mongo: {}
   redis: {}
-  latex_artefacts: {}
 
 networks:
   ednet:

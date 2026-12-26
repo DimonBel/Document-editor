@@ -1,0 +1,9 @@
+[package]
+name = "ed-collab"
+version.workspace = true
+edition.workspace = true
+description = "In-process rooms for the collaboration sockets."
+
+[dependencies]
+tokio = { workspace = true }
+uuid = { workspace = true }

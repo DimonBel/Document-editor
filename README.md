@@ -16,38 +16,26 @@ last backing service is Rust.
 ## Architecture at a glance
 
 ```
-                                  ┌─────────────────────────────┐
-                                  │  frontend (nginx + Vite SPA)│
-                                  └──────────────┬──────────────┘
-                                                 │ /auth, /api, /ws
-                                                 ▼
-                                  ┌─────────────────────────────┐
-                                  │  gateway       (Rust · axum)│
-                                  │  auth · reverse-proxy · WS  │
-                                  │  rate-limit · idempotency   │
-                                  │  correlation                │
-                                  └──────┬───┬────────┬──────────┘
-                                         │   │        │
-                ┌────────────────────────┘   │        └────────────────────────┐
-                │                            │                                 │
-                ▼                            ▼                                 ▼
-   ┌────────────────────┐    ┌────────────────────┐                ┌────────────────────┐
-   │  room-service      │    │  doc-service       │                │  latex-service     │
-   │  (Rust · axum)     │    │  (Rust · axum)     │                │  (Rust · axum)     │
-   │  Mongo + Postgres  │    │  Postgres + Redis  │                │  pdflatex + DOCX   │
-   └────────┬───────────┘    └────────┬───────────┘                └────────┬───────────┘
-            │                         │                                  │
-            └─────────► RabbitMQ (ed.events, ed.events.dlx) ◄───────────┘
-                              │
-                              ▼
-                  ┌──────────────────────────┐
-                  │  Postgres + Mongo + Redis │
-                  └──────────────────────────┘
+            frontend (nginx + Vite SPA)
+                       │ /auth, /api, /ws
+                       ▼
+            gateway: sessions (Redis), rate limit, proxy
+     ┌─────────────┬───┴──────────┬────────────────┐
+     ▼             ▼              ▼                ▼
+ identity      doc-service    room-service    latex-service
+ Postgres      Postgres       MongoDB         no data
+ (identity)    (documents)         
+                   │ outbox
+                   ▼
+               RabbitMQ
 ```
 
-- **`packages/`** -- 9 reusable Rust crates (the "DULL" services).
-- **`backend/`** -- room, document, LaTeX, and identity services.
-- **`gateway/`** -- Rust (axum): browser sessions, reverse-proxy, WS proxy, rate-limit, idempotency.
+Each service owns its data: identity and documents have separate PostgreSQL
+schemas, rooms live in MongoDB, and the compiler keeps nothing.
+
+- **`packages/`** -- reusable Rust crates.
+- **`backend/`** -- room, document, LaTeX and identity services.
+- **`gateway/`** -- browser sessions, reverse proxy, WebSocket proxy, rate limit, idempotency.
 - **`infra/`** -- docker-compose, Dockerfiles, secret generation.
 - **`frontend/`** -- account and editor UI, with same-origin requests to the gateway.
 
@@ -61,20 +49,21 @@ The detailed design lives in **[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)**.
 Document-editor/
 ├── Cargo.toml                  # umbrella workspace
 ├── rust-toolchain.toml
-├── packages/                   # 9 reusable Rust crates
+├── packages/                   # reusable Rust crates
 │   ├── domain/                 # ed-domain       -- pure types
 │   ├── contracts/              # ed-contracts    -- wire types, topics, events
 │   ├── errors/                 # ed-errors       -- AppError + ProblemDetails
 │   ├── observability/          # ed-observability-- tracing + correlation
 │   ├── auth/                   # ed-auth         -- internal tokens + revocation
-│   ├── cache/                  # ed-cache        -- Redis + RateLimiter
-│   ├── persistence-postgres/   # ed-...          -- sqlx + outbox + RowStamp
+│   ├── collab/                 # ed-collab       -- rooms behind the sockets
+│   ├── service/                # ed-service      -- startup and shutdown
+│   ├── persistence-postgres/   # ed-...          -- schema pools + outbox
 │   ├── persistence-mongo/      # ed-...          -- MongoDB conventions
 │   └── messaging-rabbitmq/     # ed-...          -- lapin + OutboxRelay
 ├── backend/                    # 4 Rust services
 │   ├── room-service/           # whiteboards + WS
-│   ├── doc-service/            # documents + WS (CRDT)
-│   ├── latex-service/          # pdflatex + DOCX
+│   ├── doc-service/            # documents + WS
+│   ├── latex-service/          # pdflatex + DOCX, stateless
 │   └── identity-service/       # email/password accounts and PostgreSQL migrations
 ├── gateway/                    # Rust API gateway (axum)
 │   ├── src/{config,error,state,security,auth,proxy,ws,
@@ -104,7 +93,7 @@ Prerequisites: **Docker** (with Compose v2) and **~8 GB of free RAM**.
 git clone https://github.com/DimonBel/Document-editor
 cd Document-editor
 
-# 2. Write random secrets to infra/.env (once)
+# 2. Write random secrets to infra/.env (again after an update: adds new ones)
 sh infra/gen-env.sh        # PowerShell: .\infra\gen-env.ps1
 
 # 3. Build and bring up the whole stack
@@ -165,86 +154,47 @@ docker compose -f infra/docker-compose.yml down -v
 
 ## Local development (without Docker, for the Rust side)
 
-Prerequisites: **Rust 1.81+**, **PostgreSQL 16+**, **MongoDB 7+**,
-**Redis 7+**, **RabbitMQ 3.13+**.
+Prerequisites: the Rust toolchain in `rust-toolchain.toml`, **PostgreSQL 16+**,
+**MongoDB 7+**, **Redis 7+**, **RabbitMQ 3.13+**, and for compilation
+`pdflatex` and `pandoc`.
 
 ```bash
-# 1. Build the workspace
 cargo build --workspace
+cargo test --workspace          # needs no running infrastructure
 
-# 2. Run unit tests (no infrastructure required)
-cargo test --workspace --exclude '*-integration-tests' --exclude '*-end-to-end-tests'
-
-# 3. Run integration tests (testcontainers -- spin up real infra)
-cargo test --workspace --features integration
-
-# 4. Start an individual service
-cd backend/room-service
-DATABASE_URL=postgres://ed:ed@localhost:5432/ed \
-  MONGO_URL=mongodb://localhost:27017/ed \
-  REDIS_URL=redis://localhost:6379 \
-  RABBITMQ_URL=amqp://guest:guest@localhost:5672/ \
-  cargo run
-```
-
-For the **gateway**:
-
-```bash
-cargo run -p gateway    # builds + runs on :8080 with auto-reload via cargo-watch
-cargo test -p gateway
+# One service; see "Configuration" for the variables of each.
+MONGO_URL=mongodb://localhost:27017/ed \
+  IDENTITY_SERVICE_URL=http://localhost:8081 \
+  SERVICE_TOKEN_SECRET=... IDENTITY_LOOKUP_TOKEN=... \
+  PORT=8082 cargo run -p room-service
 ```
 
 ---
 
 ## Crate map
 
-| Crate                      | Purpose                                                  | Public surface                                  |
-|----------------------------|----------------------------------------------------------|-------------------------------------------------|
-| `ed-domain`                | Pure types: entities, value objects, IDs, errors         | `Room`, `Document`, `RoomId`, `DocumentId`, ...  |
-| `ed-contracts`             | Wire types: envelope, topic catalog, event payloads      | `EventMessage<T>`, `Topics`, `events::*`        |
-| `ed-errors`                | `AppError` -> RFC-7807 ProblemDetails                    | `AppError`, `ProblemDetails`                    |
-| `ed-observability`         | `tracing` + correlation + OTel plumbing                  | `init_tracing`, `correlation::*`                |
-| `ed-auth`                  | Tokens between services, user lookup, access revocation  | `require_user`, `User`, `Revocations`           |
-| `ed-cache`                 | `deadpool-redis` + token-bucket rate limiter + sessions  | `Cache`, `RateLimiter`, `Session`               |
-| `ed-persistence-postgres`  | sqlx + outbox table + RowStamp + migrations              | `PlatformDb`, `OutboxStore`, `make_outbox`      |
-| `ed-persistence-mongo`     | MongoDB driver + conventions + `MongoRepo<T>`            | `MongoDb`, `MongoRepo<T>`, `AuditFields`        |
-| `ed-messaging-rabbitmq`    | lapin + type-resolver + `OutboxRelayService`             | `IEventBus`, `Topology`, `OutboxRelayService`   |
-
-Dependency direction (no cycles):
-
-```
-errors  domain  contracts  observability
-   │      │         │            │
-   └──────┴────┬────┴────────────┘
-              ▼
-   auth  cache  persistence-mongo
-              │
-              ▼
-       persistence-postgres
-              │
-              ▼
-       messaging-rabbitmq
-              │
-              ▼
-      backend/{room,doc,latex}-service
-```
+| Crate                     | Purpose                                                 |
+|---------------------------|---------------------------------------------------------|
+| `ed-domain`               | Entities, value objects, ids, rules                     |
+| `ed-contracts`            | Event envelope, topics and payloads                     |
+| `ed-errors`               | `AppError` and RFC 7807 problem details                 |
+| `ed-observability`        | `tracing` setup and correlation ids                     |
+| `ed-auth`                 | Tokens between services, user lookup, access revocation |
+| `ed-collab`               | In-process rooms with bounded queues for the sockets    |
+| `ed-service`              | Environment, listening and graceful shutdown            |
+| `ed-persistence-postgres` | A pool per schema and the outbox                        |
+| `ed-persistence-mongo`    | MongoDB driver conventions                              |
+| `ed-messaging-rabbitmq`   | Event bus and the outbox relay                          |
 
 ---
 
-## RabbitMQ topology
+## Events
 
-Services publish to the durable topic exchange `ed.events`, which they declare
-themselves. Nothing subscribes yet, so the broker discards the events.
-
-Routing-key convention: **`<bounded-context>.<aggregate>.<event>`** --
-e.g. `room.created`, `document.commit_recorded`,
-`latex.compile.succeeded`.
-
-The outbox pattern in `ed-persistence-postgres` + `ed-messaging-rabbitmq`
-guarantees at-least-once delivery: business writes and outbox rows are
-committed in the same DB transaction; the relay polls the outbox, publishes
-to RabbitMQ, and marks rows as `Sent` on broker ack. Consumers must dedupe
-on `OutboxMessage.Id`.
+The document service records `document.created`, `document.updated` and
+`document.deleted` in its outbox, in the same transaction as the change. A
+relay publishes them to the durable topic exchange `ed.events` with
+at-least-once delivery, so consumers must deduplicate on the message id.
+Nothing subscribes yet, so the broker discards them.
 
 ---
 
@@ -253,19 +203,31 @@ on `OutboxMessage.Id`.
 The Compose stack reads `infra/.env` (written by `gen-env`). To run a service
 by hand, set these yourself:
 
-| Variable                        | Used by                                   |
-|---------------------------------|-------------------------------------------|
-| `DATABASE_URL`                  | room, document, LaTeX, identity services  |
-| `MONGO_URL`                     | room service                              |
-| `REDIS_URL`                     | gateway, LaTeX service                    |
-| `RABBITMQ_URL`                  | room, document, LaTeX services            |
-| `INTERNAL_SERVICE_TOKEN_SECRET` | every service; at least 32 characters     |
-| `IDENTITY_SERVICE_URL`          | gateway, room and document services       |
-| `EDITOR_ORIGIN`                 | gateway                                   |
-| `GATEWAY_TRUST_PROXY`           | gateway, behind a proxy that sets `X-Forwarded-For` |
-| `RUST_LOG`                      | every service                             |
+| Variable                | Used by                                              |
+|-------------------------|------------------------------------------------------|
+| `DATABASE_URL`          | identity and document services                       |
+| `MONGO_URL`             | room service                                         |
+| `REDIS_URL`             | gateway                                              |
+| `RABBITMQ_URL`          | document service                                     |
+| `IDENTITY_TOKEN_SECRET` | gateway and identity                                 |
+| `IDENTITY_LOOKUP_TOKEN` | identity, document and room services                 |
+| `SERVICE_TOKEN_SECRET`  | document, room and LaTeX services (each its own)     |
+| `DOC_TOKEN_SECRET`, `ROOM_TOKEN_SECRET`, `LATEX_TOKEN_SECRET` | gateway, matching each service |
+| `IDENTITY_SERVICE_URL`  | gateway, document and room services                  |
+| `EDITOR_ORIGIN`         | gateway                                              |
+| `GATEWAY_TRUST_PROXY`   | gateway, behind a proxy that sets `X-Forwarded-For`  |
+| `RUST_LOG`              | every service                                        |
 
-See `infra/.env.example`.
+Secrets need at least 32 characters. See `infra/.env.example`.
+
+### Updating an existing installation
+
+Run `gen-env` again: it adds the new secrets and leaves the old values alone
+(`INTERNAL_SERVICE_TOKEN_SECRET` is no longer read). On first start the
+document service moves its tables from the `public` schema into `documents`
+with their data. The old `public.outbox_messages` and `public._sqlx_migrations`
+tables and the `ed_latex_artefacts` volume are no longer used and can be
+removed.
 
 ---
 

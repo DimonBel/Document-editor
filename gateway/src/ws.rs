@@ -38,13 +38,9 @@ pub async fn ws_handler(
     let (svc, path) = captured_path
         .split_once('/')
         .map(|(svc, path)| (svc.to_string(), path.to_string()))
-        .ok_or_else(|| AppError::NotFound {
-            what: "service path is missing".to_string(),
-        })?;
+        .ok_or(AppError::NotFound)?;
 
-    let upstream = state.upstream(&svc).ok_or_else(|| AppError::NotFound {
-        what: format!("unknown service '{svc}'"),
-    })?;
+    let upstream = state.upstream(&svc).ok_or(AppError::NotFound)?;
 
     // Convert http:// -> ws://. Note: when the gateway terminates a
     // public wss:// connection from the SPA, it forwards upstream over
@@ -60,9 +56,8 @@ pub async fn ws_handler(
         .replace("https://", "wss://");
     let upstream_url = format!("{}/{}", upstream_url.trim_end_matches('/'), path);
 
-    let internal =
-        ed_auth::issue_internal_token(&state.config.internal_service_token_secret, &current.user)
-            .map_err(|error| AppError::Internal(format!("internal token: {error}")))?;
+    let internal = ed_auth::issue_internal_token(&upstream.token_secret, &current.user)
+        .map_err(|error| AppError::Internal(format!("internal token: {error}")))?;
 
     Ok(ws.on_upgrade(move |client_socket| async move {
         let ended = session_ended(state, current.session);
@@ -115,7 +110,7 @@ async fn run_proxy(
 
     let (upstream, _resp) = tokio_tungstenite::connect_async(upstream_req)
         .await
-        .map_err(|e| AppError::Upstream(format!("ws connect: {e}")))?;
+        .map_err(|e| AppError::Infra(format!("ws connect: {e}")))?;
 
     let (mut upstream_tx, mut upstream_rx) = upstream.split();
     let (mut client_tx, mut client_rx) = client.split();

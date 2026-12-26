@@ -14,9 +14,9 @@ use axum::{
 use sha2::{Digest, Sha256};
 use std::net::SocketAddr;
 
-use crate::error::ProblemDetails;
 use crate::security::middleware::CurrentUser;
 use crate::state::AppState;
+use ed_errors::ProblemDetails;
 
 /// `capacity` requests per `window_secs`, refilled continuously.
 #[derive(Debug, PartialEq, Eq)]
@@ -141,7 +141,7 @@ pub async fn rate_limit_middleware(
 
 fn rejection(path: &str, limit: &Limit) -> Response {
     let problem = ProblemDetails {
-        kind: "https://docs.ed/errors/rate-limited".into(),
+        kind: "about:blank#429".into(),
         title: "Rate limit exceeded".into(),
         status: 429,
         detail: Some("too many requests; wait a moment".into()),

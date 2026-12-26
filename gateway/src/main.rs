@@ -8,10 +8,9 @@ async fn main() -> anyhow::Result<()> {
     init_tracing("gateway", true);
 
     let config = Config::from_env()?;
-    let bind = config.bind_addr();
+    let address = config.bind_addr().parse()?;
     let state = AppState::new(config)?;
 
     let router = build_router(state);
-    let addr: std::net::SocketAddr = bind.parse()?;
-    gateway::app::serve(router, addr).await
+    ed_service::serve(router, address).await
 }

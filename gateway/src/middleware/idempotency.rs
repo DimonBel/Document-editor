@@ -121,7 +121,7 @@ pub async fn idempotency_middleware(
     }
     let (parts, body) = response.into_parts();
     let Ok(body) = to_bytes(body, MAX_RESPONSE).await else {
-        return AppError::Upstream("response body".into()).into_response();
+        return AppError::Infra("response body".into()).into_response();
     };
     if body.len() <= MAX_BODY {
         let cached = Cached {

@@ -17,6 +17,8 @@ impl ProblemDetails {
             AppError::Infra(_) => "Infrastructure error",
             AppError::Broker(_) => "Broker error",
             AppError::Auth(_) => "Unauthorized",
+            AppError::BadRequest(_) => "Bad request",
+            AppError::Conflict(_) => "Conflict",
             AppError::Forbidden(_) => "Forbidden",
             AppError::Busy(_) => "Too busy",
             AppError::Validation(_) => "Validation failed",
@@ -29,6 +31,8 @@ impl ProblemDetails {
         let detail = match err {
             AppError::Infra(_) | AppError::Broker(_) | AppError::Internal(_) => None,
             AppError::Validation(message)
+            | AppError::BadRequest(message)
+            | AppError::Conflict(message)
             | AppError::Auth(message)
             | AppError::Forbidden(message)
             | AppError::Busy(message) => Some(message.clone()),

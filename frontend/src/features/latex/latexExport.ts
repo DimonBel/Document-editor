@@ -86,8 +86,8 @@ export async function exportDocx(source: string): Promise<void> {
   });
   if (response.status === 401) window.dispatchEvent(new Event('editor-session-expired'));
   if (!response.ok) {
-    const detail = await response.text().catch(() => '');
-    throw new Error(detail || `Backend returned ${response.status}`);
+    const problem = await response.json().catch(() => null);
+    throw new Error(problem?.detail ?? `Backend returned ${response.status}`);
   }
   if (!response.headers.get('Content-Type')?.startsWith(
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document',

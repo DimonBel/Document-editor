@@ -7,6 +7,8 @@ use std::env;
 pub struct UpstreamConfig {
     pub name: String,
     pub base_url: String,
+    /// Signs the tokens only this service accepts.
+    pub token_secret: String,
 }
 
 #[derive(Clone, Debug)]
@@ -15,7 +17,8 @@ pub struct Config {
     pub port: u16,
     pub service_name: String,
     pub redis_url: String,
-    pub internal_service_token_secret: String,
+    /// The gateway's credential with identity.
+    pub identity_token_secret: String,
     pub identity_url: String,
     pub editor_origin: String,
     pub allowed_origins: String,
@@ -40,9 +43,12 @@ impl Config {
         let service_name = lookup("SERVICE_NAME").unwrap_or_else(|| "gateway".into());
         let redis_url = lookup("REDIS_URL").unwrap_or_else(|| "redis://redis:6379".into());
 
-        let internal_service_token_secret =
-            lookup("INTERNAL_SERVICE_TOKEN_SECRET").ok_or(ed_auth::SecretError::Missing)?;
-        ed_auth::validate_secret(&internal_service_token_secret)?;
+        let secret = |name: &'static str| -> Result<String, ed_auth::SecretError> {
+            let value = lookup(name).ok_or(ed_auth::SecretError::Missing(name))?;
+            ed_auth::validate_secret(name, &value)?;
+            Ok(value)
+        };
+        let identity_token_secret = secret("IDENTITY_TOKEN_SECRET")?;
 
         let identity_url =
             lookup("IDENTITY_SERVICE_URL").unwrap_or_else(|| "http://identity-service:8080".into());
@@ -60,7 +66,11 @@ impl Config {
 
         // Upstream services
         let mut services = HashMap::new();
-        for svc in ["room-service", "doc-service", "latex-service"] {
+        for (svc, secret_name) in [
+            ("room-service", "ROOM_TOKEN_SECRET"),
+            ("doc-service", "DOC_TOKEN_SECRET"),
+            ("latex-service", "LATEX_TOKEN_SECRET"),
+        ] {
             let base = lookup(&format!("{}_URL", svc.to_uppercase().replace('-', "_")))
                 .unwrap_or_else(|| format!("http://{svc}:8080"));
             services.insert(
@@ -68,6 +78,7 @@ impl Config {
                 UpstreamConfig {
                     name: svc.into(),
                     base_url: base,
+                    token_secret: secret(secret_name)?,
                 },
             );
         }
@@ -77,7 +88,7 @@ impl Config {
             port,
             service_name,
             redis_url,
-            internal_service_token_secret,
+            identity_token_secret,
             identity_url,
             editor_origin,
             allowed_origins,

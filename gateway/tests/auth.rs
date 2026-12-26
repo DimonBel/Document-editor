@@ -12,12 +12,15 @@ fn config_with(extra: &[(&str, &str)]) -> anyhow::Result<Config> {
             .iter()
             .find(|(name, _)| *name == key)
             .map(|(_, value)| (*value).to_string())
-            .or_else(|| (key == "INTERNAL_SERVICE_TOKEN_SECRET").then(|| TEST_SECRET.to_string()))
+            .or_else(|| {
+                key.ends_with("_TOKEN_SECRET")
+                    .then(|| TEST_SECRET.to_string())
+            })
     })
 }
 
 #[test]
-fn config_uses_defaults_when_only_the_secret_is_set() {
+fn config_uses_defaults_when_only_the_secrets_are_set() {
     let cfg = config_with(&[]).expect("config");
     assert!(cfg.services.contains_key("room-service"));
     assert!(cfg.services.contains_key("doc-service"));
@@ -34,15 +37,12 @@ fn config_without_secret_is_rejected() {
 #[test]
 fn config_rejects_the_secret_published_in_the_repository() {
     let published = "local-development-secret-change-me-32-bytes";
-    assert!(config_with(&[("INTERNAL_SERVICE_TOKEN_SECRET", published)]).is_err());
+    assert!(config_with(&[("DOC_TOKEN_SECRET", published)]).is_err());
 }
 
 #[test]
 fn config_has_no_development_bypass_for_the_secret() {
-    let weak = [
-        ("ED_DEV_MODE", "1"),
-        ("INTERNAL_SERVICE_TOKEN_SECRET", "short"),
-    ];
+    let weak = [("ED_DEV_MODE", "1"), ("IDENTITY_TOKEN_SECRET", "short")];
     assert!(config_with(&weak).is_err());
 }
 
@@ -54,22 +54,16 @@ fn config_bind_addr_includes_host_and_port() {
 
 #[test]
 fn app_error_status_mapping() {
-    assert_eq!(
-        AppError::NotFound { what: "x".into() }.status(),
-        StatusCode::NOT_FOUND
-    );
-    assert_eq!(
-        AppError::Unauthorized("x".into()).status(),
-        StatusCode::UNAUTHORIZED
-    );
-    assert_eq!(
-        AppError::Forbidden("x".into()).status(),
-        StatusCode::FORBIDDEN
-    );
-    assert_eq!(
-        AppError::Upstream("x".into()).status(),
-        StatusCode::BAD_GATEWAY
-    );
+    let cases = [
+        (AppError::NotFound, StatusCode::NOT_FOUND),
+        (AppError::Auth("x".into()), StatusCode::UNAUTHORIZED),
+        (AppError::Forbidden("x".into()), StatusCode::FORBIDDEN),
+        (AppError::Busy("x".into()), StatusCode::TOO_MANY_REQUESTS),
+        (AppError::Infra("x".into()), StatusCode::BAD_GATEWAY),
+    ];
+    for (error, status) in cases {
+        assert_eq!(error.http_status(), status.as_u16(), "{error}");
+    }
 }
 
 #[test]

@@ -1,8 +1,4 @@
-//! Document WebSocket handler -- relays CRDT ops to peers + outbox.
-//!
-//! Per #146: this mirrors the room-service WS handler: thin axum
-//! endpoint that fans out ops via an in-process `DocHub`, persists
-//! ops to the outbox, and lets the relay publish to RabbitMQ.
+//! The collaboration socket of a document.
 
 use axum::{
     extract::{
@@ -13,186 +9,129 @@ use axum::{
     Extension,
 };
 use ed_auth::User;
-use ed_errors::AppError;
-use futures_util::{SinkExt, StreamExt};
-use parking_lot::Mutex;
+use ed_collab::Member;
+use ed_errors::AppResult;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use std::sync::Arc;
-use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
+use uuid::Uuid;
 
-use crate::{access::require_member, app::AppState};
+use crate::{app::AppState, service::MAX_CONTENT_BYTES};
 
 /// Close code telling the client that its access was taken away.
 const ACCESS_REMOVED: u16 = 4403;
+/// Close code asking the client to reconnect.
+const TRY_AGAIN: u16 = 1013;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub enum WsFrame {
+enum WsFrame {
     Op { op: serde_json::Value },
     Cursor { x: f64, y: f64 },
     Pong,
 }
 
-#[derive(Default, Clone)]
-pub struct DocHub {
-    inner: Arc<Mutex<HashMap<String, Vec<UnboundedSender<WsFrame>>>>>,
-    content_lock: Arc<tokio::sync::Mutex<()>>,
-}
-impl DocHub {
-    pub fn subscribe(&self, doc: &str) -> UnboundedSender<WsFrame> {
-        let (tx, _rx) = unbounded_channel();
-        self.inner
-            .lock()
-            .entry(doc.to_string())
-            .or_default()
-            .push(tx.clone());
-        tx
-    }
-    pub fn unsubscribe(&self, doc: &str, tx: &UnboundedSender<WsFrame>) {
-        let mut g = self.inner.lock();
-        if let Some(subs) = g.get_mut(doc) {
-            subs.retain(|s| !s.same_channel(tx));
-            if subs.is_empty() {
-                g.remove(doc);
-            }
-        }
-    }
-    pub fn broadcast(&self, doc: &str, msg: WsFrame) {
-        if let Some(subs) = self.inner.lock().get(doc) {
-            for s in subs {
-                let _ = s.send(msg.clone());
-            }
-        }
-    }
-}
-
 pub async fn ws_handler(
-    State(state): State<AppState>,
+    State(app): State<AppState>,
     Extension(user): Extension<User>,
-    Path(document_id): Path<uuid::Uuid>,
+    Path(document): Path<Uuid>,
     ws: WebSocketUpgrade,
-) -> Result<Response, AppError> {
-    let revoked = state.revocations.watch(document_id, user.id);
-    require_member(&state.pool, document_id, user.id).await?;
-    let hub = state.hub.clone();
-    let outbox = state.outbox.clone();
-    let pool = state.pool.clone();
-    Ok(ws.on_upgrade(move |socket| async move {
-        run(socket, hub, outbox, pool, document_id, revoked).await;
-    }))
+) -> AppResult<Response> {
+    let revoked = app.documents.watch(document, user.id);
+    app.documents.get(user.id, document).await?;
+    Ok(ws
+        // Room for the content limit plus its JSON escaping.
+        .max_message_size(2 * MAX_CONTENT_BYTES)
+        .on_upgrade(move |socket| run(socket, app, document, revoked)))
 }
 
 async fn run(
-    socket: WebSocket,
-    hub: DocHub,
-    outbox: Arc<dyn ed_persistence_postgres::OutboxStore>,
-    pool: sqlx::PgPool,
-    document_id: uuid::Uuid,
+    mut socket: WebSocket,
+    app: AppState,
+    document: Uuid,
     revoked: impl std::future::Future<Output = ()>,
 ) {
-    let doc_id = document_id.to_string();
-    let (out_tx, mut out_rx) = unbounded_channel::<WsFrame>();
-    {
-        let _guard = hub.content_lock.lock().await;
-        let content = sqlx::query_scalar::<_, String>(
-            "SELECT content FROM document_content WHERE document_id = $1",
-        )
-        .bind(document_id)
-        .fetch_optional(&pool)
-        .await;
-        let Ok(content) = content else {
-            tracing::error!(document = %doc_id, "failed to load document content");
-            return;
-        };
-        hub.inner
-            .lock()
-            .entry(doc_id.clone())
-            .or_default()
-            .push(out_tx.clone());
-        let _ = out_tx.send(WsFrame::Op {
-            op: serde_json::json!({
-                "type": "doc_snapshot", "content": content.unwrap_or_default()
-            }),
-        });
+    // Join before reading, so that no change falls between the two.
+    let mut member = app.hub.join(document);
+    if let Err(error) = send_snapshot(&mut socket, &app, &member, document).await {
+        tracing::warn!(%error, %document, "failed to send the document");
+        return;
     }
-
-    let (mut ws_tx, mut ws_rx) = socket.split();
     tokio::pin!(revoked);
 
     loop {
-        let msg = tokio::select! {
+        tokio::select! {
             () = &mut revoked => {
-                let close = CloseFrame { code: ACCESS_REMOVED, reason: "access removed".into() };
-                let _ = ws_tx.send(Message::Close(Some(close))).await;
+                close(&mut socket, ACCESS_REMOVED, "access removed").await;
                 break;
             }
-            Some(frame) = out_rx.recv() => {
-                let text = match serde_json::to_string(&frame) { Ok(s) => s, Err(_) => continue };
-                if ws_tx.send(Message::Text(text)).await.is_err() { break; }
-                continue;
-            }
-            message = ws_rx.next() => message,
-        };
-        let Some(Ok(msg)) = msg else {
-            break;
-        };
-        match msg {
-            Message::Text(s) => {
-                let Ok(frame) = serde_json::from_str::<WsFrame>(&s) else {
-                    continue;
+            queued = member.recv() => {
+                let Some(text) = queued else {
+                    close(&mut socket, TRY_AGAIN, "too far behind").await;
+                    break;
                 };
-                if let WsFrame::Op { op } = &frame {
-                    if op.get("type").and_then(|v| v.as_str()) == Some("doc_content_update") {
-                        let Some(content) = op.get("content").and_then(|v| v.as_str()) else {
-                            continue;
-                        };
-                        if content.len() > 1_048_576 {
-                            continue;
-                        }
-                        let _guard = hub.content_lock.lock().await;
-                        let saved = sqlx::query(
-                            "INSERT INTO document_content (document_id, content)
-                             SELECT id, $2 FROM documents WHERE id = $1 AND is_deleted = false
-                             ON CONFLICT (document_id) DO UPDATE SET content = EXCLUDED.content, updated_at = now()",
-                        ).bind(document_id).bind(content).execute(&pool).await;
-                        match saved {
-                            Ok(result) if result.rows_affected() == 1 => {
-                                hub.broadcast(&doc_id, frame)
-                            }
-                            Ok(_) => tracing::warn!(document = %doc_id, "document does not exist"),
-                            Err(error) => {
-                                tracing::error!(%error, document = %doc_id, "failed to save document")
-                            }
-                        }
-                        continue;
-                    }
+                if socket.send(Message::Text(text.to_string())).await.is_err() {
+                    break;
                 }
-                if matches!(frame, WsFrame::Op { .. }) {
-                    use ed_contracts::{topics::document as DT, EventMessage};
-                    let envelope = EventMessage::new(
-                        DT::UPDATED,
-                        "doc.op",
-                        serde_json::json!({ "doc_id": doc_id, "frame": frame.clone() }),
-                        "doc-service",
-                    );
-                    let _ = outbox
-                        .append(&ed_persistence_postgres::make_outbox(
-                            DT::UPDATED,
-                            "Document",
-                            &doc_id,
-                            &envelope,
-                        ))
-                        .await;
-                }
-                hub.broadcast(&doc_id, frame);
             }
-            Message::Ping(p) => {
-                let _ = ws_tx.send(Message::Pong(p)).await;
-            }
-            Message::Close(_) => break,
-            _ => {}
+            incoming = socket.recv() => match incoming {
+                Some(Ok(Message::Text(text))) => receive(&app, &member, document, text).await,
+                Some(Ok(Message::Close(_)) | Err(_)) | None => break,
+                Some(Ok(_)) => {}
+            },
         }
     }
-    hub.unsubscribe(&doc_id, &out_tx);
+}
+
+async fn send_snapshot(
+    socket: &mut WebSocket,
+    app: &AppState,
+    member: &Member<Arc<str>>,
+    document: Uuid,
+) -> anyhow::Result<()> {
+    let _order = member.lock_content().await;
+    let content = app.documents.content(document).await?;
+    let frame = WsFrame::Op {
+        op: serde_json::json!({ "type": "doc_snapshot", "content": content }),
+    };
+    socket
+        .send(Message::Text(serde_json::to_string(&frame)?))
+        .await?;
+    Ok(())
+}
+
+async fn receive(app: &AppState, member: &Member<Arc<str>>, document: Uuid, text: String) {
+    let Ok(frame) = serde_json::from_str::<WsFrame>(&text) else {
+        return;
+    };
+    let content = match &frame {
+        WsFrame::Op { op } if op["type"] == "doc_content_update" => {
+            let Some(content) = op["content"].as_str() else {
+                return;
+            };
+            Some(content)
+        }
+        _ => None,
+    };
+    let Some(content) = content else {
+        app.hub.broadcast(document, text.into());
+        return;
+    };
+    if content.len() > MAX_CONTENT_BYTES {
+        tracing::warn!(%document, "content over the size limit was not saved");
+        return;
+    }
+    // Saved before it is announced, and in the order it is announced.
+    let _order = member.lock_content().await;
+    match app.documents.save_content(document, content).await {
+        Ok(()) => app.hub.broadcast(document, text.as_str().into()),
+        Err(error) => tracing::error!(%error, %document, "failed to save the document"),
+    }
+}
+
+async fn close(socket: &mut WebSocket, code: u16, reason: &'static str) {
+    let frame = CloseFrame {
+        code,
+        reason: reason.into(),
+    };
+    let _ = socket.send(Message::Close(Some(frame))).await;
 }

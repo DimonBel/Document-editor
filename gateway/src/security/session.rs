@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 use crate::{
-    error::{AppError, AppResult},
+    error::{self, AppError, AppResult},
     state::AppState,
 };
 
@@ -67,12 +67,11 @@ fn session_key(token: &str) -> String {
 
 /// The signed-in user and the key identifying this session.
 pub async fn find(state: &AppState, headers: &HeaderMap) -> AppResult<(User, Arc<str>)> {
-    let token =
-        cookie_token(headers).ok_or_else(|| AppError::Unauthorized("sign in required".into()))?;
+    let token = cookie_token(headers).ok_or_else(|| AppError::Auth("sign in required".into()))?;
     let key = session_key(token);
-    let mut redis = state.redis.get().await?;
-    let user: Option<String> = redis.get(&key).await?;
-    let user = user.ok_or_else(|| AppError::Unauthorized("session expired".into()))?;
+    let mut redis = state.redis.get().await.map_err(error::session_store)?;
+    let user: Option<String> = redis.get(&key).await.map_err(error::session_store)?;
+    let user = user.ok_or_else(|| AppError::Auth("session expired".into()))?;
     Ok((serde_json::from_str(&user)?, key.into()))
 }
 
@@ -87,8 +86,8 @@ pub async fn is_live(state: &AppState, key: &str) -> bool {
 pub async fn revoke(state: &AppState, headers: &HeaderMap) -> AppResult<()> {
     if let Some(token) = cookie_token(headers) {
         let key = session_key(token);
-        let mut redis = state.redis.get().await?;
-        let _: () = redis.del(&key).await?;
+        let mut redis = state.redis.get().await.map_err(error::session_store)?;
+        let _: () = redis.del(&key).await.map_err(error::session_store)?;
         // Sending fails only when no socket is open.
         let _ = state.ended_sessions.send(key.into());
     }
@@ -97,14 +96,15 @@ pub async fn revoke(state: &AppState, headers: &HeaderMap) -> AppResult<()> {
 
 pub async fn issue(state: &AppState, user: &User) -> AppResult<String> {
     let token = random_token();
-    let mut redis = state.redis.get().await?;
+    let mut redis = state.redis.get().await.map_err(error::session_store)?;
     let _: () = redis
         .set_ex(
             session_key(&token),
             serde_json::to_string(user)?,
             SESSION_SECONDS,
         )
-        .await?;
+        .await
+        .map_err(error::session_store)?;
     Ok(token)
 }
 

@@ -11,28 +11,28 @@ const PUBLISHED: &[&str] = &[
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum SecretError {
-    #[error("INTERNAL_SERVICE_TOKEN_SECRET is not set")]
-    Missing,
-    #[error("INTERNAL_SERVICE_TOKEN_SECRET needs at least {MIN_SECRET_LEN} characters")]
-    TooShort,
-    #[error("INTERNAL_SERVICE_TOKEN_SECRET is published in the repository; generate your own")]
-    Published,
+    #[error("{0} is not set")]
+    Missing(&'static str),
+    #[error("{0} needs at least {MIN_SECRET_LEN} characters")]
+    TooShort(&'static str),
+    #[error("{0} is published in the repository; generate your own")]
+    Published(&'static str),
 }
 
-pub fn validate_secret(secret: &str) -> Result<(), SecretError> {
+/// Checks the secret read from the variable `name`.
+pub fn validate_secret(name: &'static str, secret: &str) -> Result<(), SecretError> {
     if PUBLISHED.contains(&secret) {
-        return Err(SecretError::Published);
+        return Err(SecretError::Published(name));
     }
     if secret.len() < MIN_SECRET_LEN {
-        return Err(SecretError::TooShort);
+        return Err(SecretError::TooShort(name));
     }
     Ok(())
 }
 
-pub fn secret_from_env() -> Result<String, SecretError> {
-    let secret =
-        std::env::var("INTERNAL_SERVICE_TOKEN_SECRET").map_err(|_| SecretError::Missing)?;
-    validate_secret(&secret)?;
+pub fn secret_from_env(name: &'static str) -> Result<String, SecretError> {
+    let secret = std::env::var(name).map_err(|_| SecretError::Missing(name))?;
+    validate_secret(name, &secret)?;
     Ok(secret)
 }
 
@@ -42,19 +42,22 @@ mod tests {
 
     #[test]
     fn validate_secret_rejects_short_values() {
-        assert_eq!(validate_secret("short"), Err(SecretError::TooShort));
+        assert_eq!(
+            validate_secret("S", "short"),
+            Err(SecretError::TooShort("S"))
+        );
     }
 
     #[test]
     fn validate_secret_rejects_committed_values() {
         assert_eq!(
-            validate_secret("local-development-secret-change-me-32-bytes"),
-            Err(SecretError::Published)
+            validate_secret("S", "local-development-secret-change-me-32-bytes"),
+            Err(SecretError::Published("S"))
         );
     }
 
     #[test]
     fn validate_secret_accepts_a_long_private_value() {
-        assert_eq!(validate_secret(&"k".repeat(48)), Ok(()));
+        assert_eq!(validate_secret("S", &"k".repeat(48)), Ok(()));
     }
 }

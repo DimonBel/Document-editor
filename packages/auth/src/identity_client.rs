@@ -10,17 +10,18 @@ use crate::token::User;
 pub struct IdentityClient {
     http: reqwest::Client,
     base_url: Arc<str>,
-    secret: Arc<str>,
+    /// Good for account lookups and nothing else.
+    lookup_token: Arc<str>,
 }
 
 impl IdentityClient {
-    pub fn new(base_url: &str, secret: &str) -> Result<Self, reqwest::Error> {
+    pub fn new(base_url: &str, lookup_token: &str) -> Result<Self, reqwest::Error> {
         Ok(Self {
             http: reqwest::Client::builder()
                 .timeout(Duration::from_secs(10))
                 .build()?,
             base_url: base_url.trim_end_matches('/').into(),
-            secret: secret.into(),
+            lookup_token: lookup_token.into(),
         })
     }
 
@@ -29,7 +30,7 @@ impl IdentityClient {
         let response = self
             .http
             .post(format!("{}/internal/users/by-email", self.base_url))
-            .bearer_auth(&self.secret)
+            .bearer_auth(&self.lookup_token)
             .json(&std::collections::HashMap::from([("email", email)]))
             .send()
             .await?;
